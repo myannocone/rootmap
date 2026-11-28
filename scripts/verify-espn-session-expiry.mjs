@@ -12,7 +12,12 @@ function assert(condition, message) {
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const loginSource = readFileSync(join(root, 'src/utils/espnLogin.js'), 'utf8');
 const apiSource = readFileSync(join(root, 'src/utils/espnDirectApi.js'), 'utf8');
+const errorSource = readFileSync(join(root, 'src/utils/espnErrors.js'), 'utf8');
+const upstreamSource = readFileSync(join(root, 'lib/espnUpstream.js'), 'utf8');
+const routeSource = readFileSync(join(root, 'api/espn.js'), 'utf8');
+const swiftSource = readFileSync(join(root, 'ios/App/App/EspnLoginPlugin.swift'), 'utf8');
 const appSource = readFileSync(join(root, 'src/App.jsx'), 'utf8');
+const viteSource = readFileSync(join(root, 'vite.config.js'), 'utf8');
 
 class MemoryStorage {
   constructor() {
@@ -25,6 +30,10 @@ class MemoryStorage {
 
   setItem(key, value) {
     this.map.set(String(key), String(value));
+  }
+
+  removeItem(key) {
+    this.map.delete(String(key));
   }
 }
 
@@ -40,6 +49,7 @@ function loadEspnLogin() {
       readEspnLeagueIdentity,
       writeEspnSession,
       invalidateEspnSession,
+      clearEspnSession,
       isEspnSessionExpired,
       isEspnSessionRejected
     };
@@ -73,6 +83,17 @@ assert(espn.readEspnSession()?.espnS2 === 'fresh-s2', 'a new sign-in replaces th
 assert(espn.isEspnSessionExpired() === false, 'a new sign-in clears the expired flag');
 assert(JSON.parse(localStorage.getItem('rootmap_espn_session')).expired !== true, 'stored record drops the expired flag');
 
+espn.invalidateEspnSession();
+espn.clearEspnSession();
+assert(espn.readEspnSession() === null, 'clear drops SWID and espn_s2');
+assert(espn.isEspnSessionExpired() === false, 'clear lets the next sign-in start fresh');
+assert(localStorage.getItem('rootmap_espn_session') === null, 'clear removes rootmap_espn_session');
+assert(localStorage.getItem('rootmap_leagues') === leaguesBefore, 'clear does not touch rootmap_leagues');
+espn.writeEspnSession({ swid: '{AFTER-RESET}', espnS2: 'after-clear', leagueId: '171013', teamId: '4' });
+const afterReset = espn.readEspnSession();
+assert(afterReset?.swid === '{AFTER-RESET}' && afterReset?.espnS2 === 'after-clear', 'sign-in after a data reset persists both cookies');
+assert(espn.isEspnSessionExpired() === false, 'sign-in after a data reset is not expired');
+
 const rejected = new Error('ESPN rejected that SWID and espn_s2. Copy both cookies again from espn.com.');
 rejected.status = 401;
 rejected.code = 'ESPN_SESSION_EXPIRED';
@@ -87,8 +108,28 @@ const other = new Error('ESPN request failed (500).');
 other.status = 500;
 assert(!espn.isEspnSessionRejected(other), 'other ESPN failures stay retryable');
 
-assert(apiSource.includes("error.code = 'ESPN_SESSION_EXPIRED'"), 'league fetch marks 401/403 session rejection');
-assert(apiSource.includes('error.status = response.status'), 'league fetch keeps the HTTP status');
+assert(errorSource.includes("error.code = 'ESPN_SESSION_EXPIRED'"), 'league fetch marks 401/403 session rejection');
+assert(errorSource.includes('error.status = http'), 'league fetch keeps the HTTP status');
+assert(apiSource.includes('espnHttpError'), 'league fetch reports the HTTP diagnostic');
+assert(apiSource.includes('espnTransportError'), 'league fetch reports network and timeout failures');
+assert(errorSource.includes('ESPN returned HTTP'), 'failures include the HTTP status');
+assert(errorSource.includes('This private league needs SWID and espn_s2'), 'missing cookies name SWID and espn_s2');
+assert(errorSource.includes('rejected that SWID and espn_s2'), 'expired cookies stay recognizable');
+assert(errorSource.includes('Network error reaching ESPN'), 'network failures are specific');
+assert(errorSource.includes('ESPN request timed out'), 'timeouts are specific');
+assert(!appSource.includes('Could not reach ESPN'), 'the generic ESPN banner is gone');
+assert(upstreamSource.includes("headers['x-fantasy-filter']"), 'upstream requests send x-fantasy-filter');
+assert(upstreamSource.includes('mMatchup') && upstreamSource.includes('mTeam') && upstreamSource.includes('mRoster'), 'league views include matchup, team, and roster');
+assert(routeSource.includes('espnUpstreamHeaders'), 'API route forwards cookies and the fantasy filter');
+assert(viteSource.includes("'^/api/espn/'"), 'dev proxy only forwards /api/espn/ league paths');
+assert(apiSource.includes("from '../../lib/espnUpstream.js'"), 'the browser loads the helper outside the ESPN proxy');
+assert(routeSource.includes('season') && routeSource.includes('2026'), 'API route keeps the season, defaulting to 2026');
+assert(swiftSource.includes('name: "clearSession"'), 'native login can clear stored ESPN cookies');
+assert(swiftSource.includes('espn_s2') && swiftSource.includes('SWID'), 'native login still reads both cookies');
+assert(appSource.includes('clearEspnSession()'), 'clear data drops the saved ESPN session');
+assert(appSource.includes('clearNativeEspnCookies()'), 'clear data drops native ESPN cookies');
+assert(appSource.includes('Private league: SWID and espn_s2'), 'private cookie section stays available');
+assert(appSource.includes('SWID and espn_s2 are on this device'), 'saved cookies are shown in the private section');
 assert(appSource.includes('isEspnSessionRejected(err)'), 'weekly refresh detects a rejected ESPN session');
 assert(appSource.includes('invalidateEspnSession()'), 'weekly refresh flags the stored ESPN session');
 assert(appSource.includes('setEspnSessionExpired(true)'), 'weekly refresh marks ESPN expired in state');
@@ -105,5 +146,42 @@ assert(appSource.includes('openNativeEspnLogin()'), 'native button still opens E
 assert(appSource.includes('>Load league<') || appSource.includes("espnBusy || 'Load league'"), 'public league load remains');
 assert(appSource.includes('Import pasted matchup'), 'yahoo/espn paste import remains');
 assert(appSource.includes('Paste an ESPN or Yahoo matchup here'), 'unified paste box remains');
+
+const { espnHttpError, espnTransportError, espnSessionCookies, resolveEspnLeagueCookies } = await import('../src/utils/espnErrors.js');
+const { espnFantasyFilter, espnUpstreamHeaders, ESPN_LEAGUE_VIEWS } = await import('../lib/espnUpstream.js');
+
+const missing = espnHttpError({
+  status: 401,
+  body: { messages: ['You are not authorized to view this League.'], details: [{ type: 'AUTH_LEAGUE_NOT_VISIBLE' }] },
+  hadSession: false
+});
+assert(missing.status === 401, 'private league without cookies keeps HTTP 401');
+assert(/SWID and espn_s2/.test(missing.message), 'private league without cookies asks for both cookies');
+assert(!espn.isEspnSessionRejected(missing), 'missing cookies are not a dead session');
+
+const expired = espnHttpError({ status: 403, hadSession: true });
+assert(expired.code === 'ESPN_SESSION_EXPIRED' && expired.status === 403, 'rejected cookies keep status and session code');
+assert(espn.isEspnSessionRejected(expired), '403 with a session is rejected');
+
+const missingLeague = espnHttpError({ status: 404, body: { details: [{ type: 'GENERAL_NOT_FOUND' }] } });
+assert(/HTTP 404/.test(missingLeague.message), '404 names the status');
+
+const timedOut = espnTransportError(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }));
+assert(timedOut.code === 'ESPN_TIMEOUT', 'aborted requests are timeouts');
+const offline = espnTransportError(new TypeError('Failed to fetch'));
+assert(offline.code === 'ESPN_NETWORK' && !/Could not reach ESPN/.test(offline.message), 'network errors are specific');
+
+const pair = espnSessionCookies('SWID=%7BABC%7D', 'espn_s2=secret');
+assert(pair.swid === '{ABC}' && pair.espnS2 === 'secret', 'cookie values are decoded once');
+assert(resolveEspnLeagueCookies({ fallbackSwid: '{FALL}', fallbackS2: 'back' })?.espnS2 === 'back', 'blank fields fall back to the saved pair');
+assert(resolveEspnLeagueCookies({ swid: '{TYPED}', espnS2: 'typed', fallbackSwid: '{FALL}', fallbackS2: 'back' })?.swid === '{TYPED}', 'typed cookies win over the saved pair');
+
+const filter = JSON.parse(espnFantasyFilter(12));
+assert(filter.schedule.filterMatchupPeriodIds.value[0] === 12, 'fantasy filter scopes week 12');
+assert(filter.players.filterStatsForCurrentSeasonScoringPeriodId.value[0] === 12, 'fantasy filter scopes scoring period 12');
+const headers = espnUpstreamHeaders({ swid: '{ABC}', espnS2: 'secret-s2', week: 12 });
+assert(headers.Cookie === 'SWID={ABC}; espn_s2=secret-s2;', 'upstream cookie header sends SWID and espn_s2');
+assert(headers['x-fantasy-filter'] === espnFantasyFilter(12), 'upstream header includes x-fantasy-filter');
+assert(ESPN_LEAGUE_VIEWS.includes('mMatchup') && ESPN_LEAGUE_VIEWS.includes('mTeam') && ESPN_LEAGUE_VIEWS.includes('mRoster'), 'views include mMatchup, mTeam, and mRoster');
 
 console.log('espn session expiry checks passed');

@@ -1,3 +1,5 @@
+import { ESPN_LEAGUE_VIEWS, espnUpstreamHeaders } from '../lib/espnUpstream.js';
+
 function decodeOnce(value) {
   const text = String(value || '');
   if (!text.includes('%')) return text;
@@ -25,8 +27,6 @@ function queryValue(req, name) {
     return '';
   }
 }
-
-const BROWSER_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 function bareSwid(value) {
   return String(value || '').replace(/[{}]/g, '').trim();
@@ -64,11 +64,8 @@ async function discoverLeagues(res, swid, espnS2) {
   const target = `https://fan.api.espn.com/apis/v2/fans/${encodeURIComponent(bareSwid(swid))}`;
   try {
     const upstream = await fetch(target, {
-      headers: {
-        Accept: 'application/json',
-        'User-Agent': BROWSER_USER_AGENT,
-        Cookie: `SWID=${swid}; espn_s2=${espnS2};`
-      }
+      headers: espnUpstreamHeaders({ swid, espnS2 }),
+      signal: AbortSignal.timeout(12000)
     });
     const text = await upstream.text();
     let body = {};
@@ -86,16 +83,21 @@ async function discoverLeagues(res, swid, espnS2) {
     collectFflLeagues(body, '', found);
     res.statusCode = 200;
     res.end(JSON.stringify({ leagues: [...found.values()] }));
-  } catch {
-    res.statusCode = 502;
-    res.end(JSON.stringify({ error: 'Could not reach ESPN.', leagues: [] }));
+  } catch (error) {
+    const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+    res.statusCode = timedOut ? 504 : 502;
+    res.end(JSON.stringify({
+      error: timedOut ? 'ESPN request timed out.' : 'Network error reaching ESPN.',
+      reason: timedOut ? 'timeout' : 'network',
+      leagues: []
+    }));
   }
 }
 
 function applyCors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept, X-SWID, X-ESPN-S2');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept, X-SWID, X-ESPN-S2, x-fantasy-filter');
 }
 
 export default async function handler(req, res) {
@@ -129,17 +131,11 @@ export default async function handler(req, res) {
     return;
   }
 
-  const views = ['mBoxscore', 'mMatchup', 'mRoster', 'mScoreboard', 'mTeam', 'mSettings']
+  const views = ESPN_LEAGUE_VIEWS
     .map((view) => `view=${encodeURIComponent(view)}`)
     .join('&');
   const target = `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/${encodeURIComponent(season)}/segments/0/leagues/${leagueId}?${views}&scoringPeriodId=${encodeURIComponent(week)}&matchupPeriodId=${encodeURIComponent(week)}`;
-  const headers = {
-    Accept: 'application/json',
-    'User-Agent': BROWSER_USER_AGENT
-  };
-  if (swid && espnS2) {
-    headers.Cookie = `SWID=${swid}; espn_s2=${espnS2};`;
-  }
+  const headers = espnUpstreamHeaders({ swid, espnS2, week });
 
   const forceRefresh = queryValue(req, 'forceRefresh') === '1' || queryValue(req, 'force') === '1';
   const liveTarget = forceRefresh ? `${target}&_=${Date.now()}` : target;
@@ -147,15 +143,23 @@ export default async function handler(req, res) {
   res.setHeader('Pragma', 'no-cache');
 
   try {
-    const upstream = await fetch(liveTarget, { headers, cache: 'no-store' });
+    const upstream = await fetch(liveTarget, {
+      headers,
+      cache: 'no-store',
+      signal: AbortSignal.timeout(12000)
+    });
     const text = await upstream.text();
     res.statusCode = upstream.status;
     res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/json');
     res.setHeader('Cache-Control', 'no-store, max-age=0');
     res.end(text);
-  } catch {
-    res.statusCode = 502;
+  } catch (error) {
+    const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+    res.statusCode = timedOut ? 504 : 502;
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify({ error: 'Could not reach ESPN.' }));
+    res.end(JSON.stringify({
+      error: timedOut ? 'ESPN request timed out.' : 'Network error reaching ESPN.',
+      reason: timedOut ? 'timeout' : 'network'
+    }));
   }
 }

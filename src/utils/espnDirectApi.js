@@ -1,11 +1,13 @@
 import { Capacitor } from '@capacitor/core';
+import { ESPN_LEAGUE_VIEWS } from '../../lib/espnUpstream.js';
 import { activeOrProjected, isActiveEspnSlot } from './activeLineup.js';
+import { espnHttpError, espnSessionCookies, espnTransportError, resolveEspnLeagueCookies } from './espnErrors.js';
 import { sortStartersBySlot, sumListedStarterActuals, sumListedStarterProjections } from './matchupLineup.js';
 import { canonTeamCode, displayPlayerPosition } from './playerIdentity.js';
 import { SITE_ORIGIN } from './siteOrigin.js';
 
 const ESPN_ORIGIN = 'https://lm-api-reads.fantasy.espn.com';
-const ESPN_VIEWS = ['mBoxscore', 'mMatchup', 'mRoster', 'mScoreboard', 'mTeam', 'mSettings'];
+const ESPN_VIEWS = ESPN_LEAGUE_VIEWS;
 
 const POSITION_BY_ID = {
   1: 'QB',
@@ -79,8 +81,6 @@ const PRO_TEAM_BY_ID = {
   34: 'HOU'
 };
 
-const PRIVATE_LEAGUE_ERROR = "This ESPN league is private. Ask your commissioner to set 'Viewable to Public' or use the Desktop Extension.";
-
 function espnViewQuery(week) {
   const params = new URLSearchParams();
   // mBoxscore populates schedule[].home/away.rosterForCurrentScoringPeriod — the weekly lineup.
@@ -127,28 +127,7 @@ function assertSeasonAndWeek(season, week) {
   return { year, weekNumber };
 }
 
-function cleanCookieValue(value, name) {
-  let text = String(value || '').trim().replace(new RegExp(`^${name}=`, 'i'), '').trim();
-  text = text.replace(/^["']|["']$/g, '');
-  if (text.includes('%')) {
-    try {
-      text = decodeURIComponent(text);
-    } catch {
-      // keep the pasted value
-    }
-  }
-  return text;
-}
-
-export function espnSessionCookies(swid, espnS2) {
-  const swidValue = cleanCookieValue(swid, 'SWID');
-  const s2Value = cleanCookieValue(espnS2, 'espn_s2');
-  if (!swidValue && !s2Value) return null;
-  if (!swidValue || !s2Value) {
-    throw new Error('Enter both SWID and espn_s2, or leave both blank.');
-  }
-  return { swid: swidValue, espnS2: s2Value };
-}
+export { espnSessionCookies } from './espnErrors.js';
 
 export async function fetchEspnFanLeagues({ swid = '', espnS2 = '' } = {}) {
   let session = null;
@@ -200,7 +179,7 @@ export async function fetchEspnLeague({
   const id = String(leagueId || '').trim();
   if (!/^\d+$/.test(id)) throw new Error('Enter an ESPN league ID.');
   const { year, weekNumber } = assertSeasonAndWeek(season, week);
-  const session = espnSessionCookies(swid, espnS2);
+  const session = resolveEspnLeagueCookies({ swid, espnS2 });
   const url = clientEspnUrl({ season: year, leagueId: id, week: weekNumber, forceRefresh });
   const headers = {
     Accept: 'application/json',
@@ -212,22 +191,30 @@ export async function fetchEspnLeague({
   }
   let response;
   try {
-    response = await fetch(url, { headers, cache: 'no-store' });
+    const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(20000)
+      : undefined;
+    response = await fetch(url, { headers, cache: 'no-store', signal });
+  } catch (error) {
+    throw espnTransportError(error);
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw espnHttpError({ status: response.status, body, hadSession: Boolean(session) });
+  }
+  let league;
+  try {
+    league = await response.json();
   } catch {
-    throw new Error('Could not reach ESPN.');
+    throw espnHttpError({
+      status: response.status,
+      body: { error: 'ESPN returned a response that was not JSON.' },
+      hadSession: Boolean(session)
+    });
   }
-  if (response.status === 401 || response.status === 403) {
-    const rejectedSession = Boolean(session);
-    const error = new Error(rejectedSession
-      ? 'ESPN rejected that SWID and espn_s2. Copy both cookies again from espn.com.'
-      : PRIVATE_LEAGUE_ERROR);
-    error.status = response.status;
-    if (rejectedSession) error.code = 'ESPN_SESSION_EXPIRED';
-    throw error;
+  if (league && typeof league === 'object' && !Array.isArray(league.teams) && (league.messages || league.details)) {
+    throw espnHttpError({ status: response.status || 401, body: league, hadSession: Boolean(session) });
   }
-  if (response.status === 404) throw new Error('League ID not found.');
-  if (!response.ok) throw new Error(`ESPN request failed (${response.status}).`);
-  const league = await response.json();
   if (!league || typeof league !== 'object' || !Array.isArray(league.teams)) {
     throw new Error('League ID not found.');
   }

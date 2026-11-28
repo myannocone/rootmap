@@ -1,4 +1,4 @@
-import { registerPlugin } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 
 export const ESPN_LOGIN_URL = 'https://www.espn.com/login';
 export const ESPN_FANTASY_URL = 'https://fantasy.espn.com/';
@@ -13,6 +13,11 @@ let sessionRejected = false;
 
 export function openNativeEspnLogin() {
   return EspnLogin.login();
+}
+
+export function clearNativeEspnCookies() {
+  if (!Capacitor.isNativePlatform?.()) return Promise.resolve();
+  return EspnLogin.clearSession().catch(() => {});
 }
 
 function readStoredEspnRecord() {
@@ -78,6 +83,16 @@ export function writeEspnSession(session) {
  * Drop SWID and espn_s2 after ESPN returns 401/403.
  * League identity stays so imported rows can be refreshed after the next sign-in.
  */
+/** Drop every saved ESPN cookie so the next sign-in starts clean. */
+export function clearEspnSession() {
+  sessionRejected = false;
+  try {
+    localStorage.removeItem(ESPN_SESSION_KEY);
+  } catch {
+    // storage can be unavailable; the in-memory flag is already clear
+  }
+}
+
 export function invalidateEspnSession() {
   sessionRejected = true;
   const raw = readStoredEspnRecord() || {};

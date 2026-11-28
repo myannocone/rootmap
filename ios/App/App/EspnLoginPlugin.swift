@@ -7,7 +7,8 @@ public class EspnLoginPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "EspnLoginPlugin"
     public let jsName = "EspnLogin"
     public let pluginMethods: [CAPPluginMethod] = [
-        CAPPluginMethod(name: "login", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "login", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "clearSession", returnType: CAPPluginReturnPromise)
     ]
 
     @objc func login(_ call: CAPPluginCall) {
@@ -27,6 +28,31 @@ public class EspnLoginPlugin: CAPPlugin, CAPBridgedPlugin {
             nav.modalPresentationStyle = .pageSheet
             presenter.present(nav, animated: true)
         }
+    }
+
+    @objc func clearSession(_ call: CAPPluginCall) {
+        deleteEspnSessionCookies(from: WKWebsiteDataStore.default().httpCookieStore) {
+            call.resolve(["cleared": true])
+        }
+    }
+}
+
+private func isEspnSessionCookie(_ cookie: HTTPCookie) -> Bool {
+    let name = cookie.name.lowercased()
+    guard name == "swid" || name == "espn_s2" else { return false }
+    let domain = cookie.domain.lowercased()
+    return domain.contains("espn.com") || domain.contains("go.com") || domain.contains("disney.com")
+}
+
+private func deleteEspnSessionCookies(from store: WKHTTPCookieStore, completion: @escaping () -> Void) {
+    store.getAllCookies { cookies in
+        let session = cookies.filter(isEspnSessionCookie)
+        let group = DispatchGroup()
+        for cookie in session {
+            group.enter()
+            store.delete(cookie) { group.leave() }
+        }
+        group.notify(queue: .main, execute: completion)
     }
 }
 
@@ -109,10 +135,7 @@ final class EspnLoginSheet: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     private func refreshCookies() {
         guard !finished else { return }
-        webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
-            let session = EspnLoginSheet.sessionPair(cookies)
-            let swid = session.swid
-            let s2 = session.s2
+        readSession { [weak self] swid, s2 in
             DispatchQueue.main.async {
                 guard let self = self, !self.finished else { return }
                 let ready = !swid.isEmpty && !s2.isEmpty
@@ -143,11 +166,8 @@ final class EspnLoginSheet: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     @objc private func useTapped() {
         guard !finished else { return }
-        webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
+        readSession { [weak self] swid, s2 in
             guard let self = self else { return }
-            let session = EspnLoginSheet.sessionPair(cookies)
-            let swid = session.swid
-            let s2 = session.s2
             self.webView.evaluateJavaScript(
                 "(function(){var ids=[];var re=/leagueId=(\\d+)/g;var html=document.documentElement.innerHTML;var m;while((m=re.exec(html))&&ids.length<12){if(ids.indexOf(m[1])===-1)ids.push(m[1]);}return ids;})();"
             ) { [weak self] value, _ in
@@ -180,26 +200,77 @@ final class EspnLoginSheet: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
 
     private func clearEspnSession(completion: @escaping () -> Void) {
+        deleteEspnSessionCookies(from: webView.configuration.websiteDataStore.httpCookieStore, completion: completion)
+    }
+
+    private func readSession(_ completion: @escaping (_ swid: String, _ s2: String) -> Void) {
         let store = webView.configuration.websiteDataStore.httpCookieStore
-        store.getAllCookies { cookies in
-            let session = cookies.filter {
-                ($0.name == "SWID" || $0.name == "espn_s2")
-                    && ($0.domain.contains("espn.com") || $0.domain.contains("go.com") || $0.domain.contains("disney.com"))
+        store.getAllCookies { [weak self] cookies in
+            let stored = EspnLoginSheet.sessionPair(cookies)
+            guard let webView = self?.webView else {
+                completion(stored.swid, stored.s2)
+                return
             }
-            let group = DispatchGroup()
-            for cookie in session {
-                group.enter()
-                store.delete(cookie) { group.leave() }
+            webView.evaluateJavaScript(EspnLoginSheet.cookieScript) { value, _ in
+                let js = value as? [String: String] ?? [:]
+                let swid = stored.swid.isEmpty ? EspnLoginSheet.decodedCookie(js["swid"] ?? "") : stored.swid
+                let s2 = stored.s2.isEmpty ? EspnLoginSheet.decodedCookie(js["espnS2"] ?? "") : stored.s2
+                completion(swid, s2)
             }
-            group.notify(queue: .main, execute: completion)
         }
+    }
+
+    private static let cookieScript = """
+    (function(){
+      function read(name){
+        var parts=document.cookie?document.cookie.split(';'):[];
+        for(var i=0;i<parts.length;i++){
+          var part=parts[i].replace(/^\\s+/, '');
+          if(part.toLowerCase().indexOf(name.toLowerCase()+'=')===0){
+            var raw=part.slice(name.length+1);
+            try { return decodeURIComponent(raw); } catch(e){ return raw; }
+          }
+        }
+        return '';
+      }
+      return {swid:read('SWID'), espnS2:read('espn_s2')};
+    })()
+    """
+
+    private static func decodedCookie(_ value: String) -> String {
+        var text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.contains("%"), let decoded = text.removingPercentEncoding {
+            text = decoded
+        }
+        let lower = text.lowercased()
+        if lower.hasPrefix("swid=") {
+            text = String(text.dropFirst(5))
+        } else if lower.hasPrefix("espn_s2=") {
+            text = String(text.dropFirst(8))
+        }
+        return text.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
     }
 
     private static func sessionPair(_ cookies: [HTTPCookie]) -> (swid: String, s2: String) {
         func pick(_ name: String) -> String {
-            let matches = cookies.filter { $0.name == name }
-            let espn = matches.first { $0.domain.contains("espn.com") }
-            return (espn ?? matches.first)?.value ?? ""
+            let matches = cookies.filter {
+                $0.name.compare(name, options: .caseInsensitive) == .orderedSame && !$0.value.isEmpty
+            }
+            let ranked = matches.sorted { a, b in
+                func rank(_ cookie: HTTPCookie) -> Int {
+                    let domain = cookie.domain.lowercased()
+                    if domain.contains("espn.com") { return 2 }
+                    if domain.contains("go.com") || domain.contains("disney.com") { return 1 }
+                    return 0
+                }
+                let ar = rank(a)
+                let br = rank(b)
+                if ar != br { return ar > br }
+                let aDate = a.expiresDate ?? .distantPast
+                let bDate = b.expiresDate ?? .distantPast
+                return aDate > bDate
+            }
+            return decodedCookie(ranked.first?.value ?? "")
         }
         return (pick("SWID"), pick("espn_s2"))
     }
