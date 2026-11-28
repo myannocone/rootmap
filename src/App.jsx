@@ -43,6 +43,8 @@ import {
   ESPN_FANTASY_URL,
   ESPN_LOGIN_URL,
   ESPN_SESSION_EXPIRED_HINT,
+  clearEspnSession,
+  clearNativeEspnCookies,
   invalidateEspnSession,
   isEspnSessionExpired,
   isEspnSessionRejected,
@@ -2748,7 +2750,10 @@ export default function App() {
   const [espnBusy, setEspnBusy] = useState('');
   const [espnSigningIn, setEspnSigningIn] = useState(false);
   const [espnError, setEspnError] = useState('');
-  const [espnPrivateOpen, setEspnPrivateOpen] = useState(false);
+  const [espnPrivateOpen, setEspnPrivateOpen] = useState(() => {
+    const saved = readEspnSession();
+    return Boolean(saved?.swid && saved?.espnS2);
+  });
   const [espnSwid, setEspnSwid] = useState(() => readEspnSession()?.swid || '');
   const [espnS2, setEspnS2] = useState(() => readEspnSession()?.espnS2 || '');
   const [espnNativeSession, setEspnNativeSession] = useState(() => {
@@ -4105,7 +4110,7 @@ export default function App() {
     setShowYahooIngest(tab === 'yahoo');
     setShowSleeper(tab === 'sleeper');
     setShowEspn(tab === 'espn');
-    if (tab === 'espn') {
+      if (tab === 'espn') {
       setEspnWeekOverride(null);
       const saved = readEspnSession();
       const savedId = saved?.leagueId || '';
@@ -4113,6 +4118,10 @@ export default function App() {
       const swid = saved?.swid || espnSwid;
       const s2 = saved?.espnS2 || espnS2;
       if (swid && s2) {
+        setEspnSwid((current) => String(current || '').trim() || swid);
+        setEspnS2((current) => String(current || '').trim() || s2);
+        setEspnNativeSession((current) => current || { swid, espnS2: s2 });
+        setEspnPrivateOpen(true);
         fetchEspnFanLeagues({ swid, espnS2: s2 })
           .then((choices) => {
             setEspnLeagueChoices(choices);
@@ -4250,7 +4259,6 @@ export default function App() {
     setEspnBusy('');
     setEspnLeague(null);
     setEspnTeams([]);
-    setEspnPrivateOpen(false);
     setEspnWeekOverride(null);
     setEspnSeason('2026');
     if (Capacitor.isNativePlatform()) {
@@ -4272,6 +4280,7 @@ export default function App() {
         setEspnSwid(swid);
         setEspnS2(espnS2Value);
         setEspnNativeSession({ swid, espnS2: espnS2Value });
+        setEspnPrivateOpen(true);
         if (leagueId) setEspnLeagueId(leagueId);
         setEspnTeamId(teamId);
         storeEspnSession({ swid, espnS2: espnS2Value, leagueId, teamId });
@@ -4318,11 +4327,27 @@ export default function App() {
     const leagueId = options.leagueId ?? espnLeagueId;
     const season = options.season ?? espnSeason;
     const week = options.week ?? espnWeek;
-    const typedSwid = String(espnSwid || '').trim();
-    const typedS2 = String(espnS2 || '').trim();
-    const useTypedCookies = Capacitor.isNativePlatform() ? espnPrivateOpen : true;
-    const swid = options.swid ?? (useTypedCookies ? typedSwid : (espnNativeSession?.swid || typedSwid));
-    const s2 = options.espnS2 ?? (useTypedCookies ? typedS2 : (espnNativeSession?.espnS2 || typedS2));
+    const explicitCookies = Object.prototype.hasOwnProperty.call(options, 'swid')
+      || Object.prototype.hasOwnProperty.call(options, 'espnS2');
+    const typedSwid = String(explicitCookies ? (options.swid ?? '') : espnSwid).trim();
+    const typedS2 = String(explicitCookies ? (options.espnS2 ?? '') : espnS2).trim();
+    let swid = typedSwid;
+    let s2 = typedS2;
+    if (!explicitCookies && !swid && !s2) {
+      const saved = readEspnSession();
+      swid = String(saved?.swid || '').trim();
+      s2 = String(saved?.espnS2 || '').trim();
+      if (!swid && !s2 && espnNativeSession?.swid && espnNativeSession?.espnS2 && !isEspnSessionExpired()) {
+        swid = String(espnNativeSession.swid).trim();
+        s2 = String(espnNativeSession.espnS2).trim();
+      }
+    }
+    if (swid && s2) {
+      setEspnSwid(swid);
+      setEspnS2(s2);
+      setEspnNativeSession({ swid, espnS2: s2 });
+      setEspnPrivateOpen(true);
+    }
     setEspnError('');
     setEspnBusy('Loading that ESPN league…');
     setEspnLeague(null);
@@ -4343,11 +4368,19 @@ export default function App() {
       }
       const preferred = String(options.teamId ?? espnTeamId ?? '');
       const match = teams.find((team) => team.id === preferred);
+      if (swid && s2) {
+        storeEspnSession({
+          swid,
+          espnS2: s2,
+          leagueId: String(leagueId || '').trim(),
+          teamId: String(match?.id || preferred || '')
+        });
+      }
       setEspnLeague(league);
       setEspnTeams(teams);
       setEspnTeamId(match ? match.id : teams[0].id);
     } catch (error) {
-      setEspnError(error?.message || 'Could not reach ESPN.');
+      setEspnError(error?.message || 'Network error reaching ESPN. Check your connection and try again.');
     } finally {
       setEspnBusy('');
     }
@@ -4895,6 +4928,11 @@ export default function App() {
       <p className={`text-[11px] leading-snug ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
         Sign in at ESPN, then copy SWID and espn_s2 from the espn.com cookies. Both are sent with the league request and stay on this device so weekly refreshes can sign in for you.
       </p>
+      {espnSwid.trim() && espnS2.trim() && (
+        <p className={`text-[11px] font-bold leading-snug ${isLight ? 'text-emerald-700' : 'text-emerald-300'}`}>
+          SWID and espn_s2 are on this device and are sent with private league requests.
+        </p>
+      )}
     </div>
   );
 
@@ -5857,12 +5895,22 @@ export default function App() {
                   ['rootmap_leagues', 'rootmap_sleeper_username', 'yahoo_access_token'].forEach((key) => {
                     try { localStorage.removeItem(key); } catch { /* storage can be unavailable */ }
                   });
+                  clearEspnSession();
                   setLeagues([]);
                   setEspnNativeSession(null);
                   setEspnSwid('');
                   setEspnS2('');
+                  setEspnSessionExpired(false);
+                  setEspnLeagueId('');
+                  setEspnTeamId('');
+                  setEspnLeague(null);
+                  setEspnTeams([]);
+                  setEspnLeagueChoices([]);
+                  setEspnError('');
+                  setEspnPrivateOpen(false);
                   setSleeperUsername('');
                   setHiddenLeagueIds(new Set());
+                  clearNativeEspnCookies();
                   setSyncStatus('All leagues were removed from this device.');
                 }}
                 className={`w-full min-h-11 px-3 py-2 rounded-xl text-xs font-black border ${
@@ -7587,9 +7635,12 @@ export default function App() {
             )}
 
             {espnError && (
-              <div className={`text-xs font-bold rounded-xl px-3 py-2 border ${
-                isLight ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-rose-950/70 text-rose-300 border-rose-800'
-              }`}>
+              <div
+                role="alert"
+                className={`text-xs font-bold rounded-xl px-3 py-2 border ${
+                  isLight ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-rose-950/70 text-rose-300 border-rose-800'
+                }`}
+              >
                 {espnError}
               </div>
             )}

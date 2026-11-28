@@ -2,6 +2,7 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv } from 'vite'
 import espnHandler from './api/espn.js'
+import { espnUpstreamHeaders } from './lib/espnUpstream.js'
 import { completeYahooOAuth, startYahooLogin } from './lib/yahooFantasy.js'
 
 function headerValue(req, name) {
@@ -110,7 +111,7 @@ export default defineConfig({
     host: true,
     port: 5173,
     proxy: {
-      '/api/espn': {
+      '^/api/espn/': {
         target: 'https://lm-api-reads.fantasy.espn.com',
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api\/espn/, ''),
@@ -118,10 +119,20 @@ export default defineConfig({
           proxy.on('proxyReq', (proxyReq, req) => {
             const swid = decodeOnce(headerValue(req, 'x-swid'))
             const espnS2 = decodeOnce(headerValue(req, 'x-espn-s2'))
-            if (swid && espnS2) {
-              proxyReq.setHeader('Cookie', `SWID=${swid}; espn_s2=${espnS2};`)
-            } else if (req.headers.cookie) {
-              proxyReq.setHeader('Cookie', req.headers.cookie)
+            let week = ''
+            try {
+              week = new URL(req.url || '', 'http://localhost').searchParams.get('scoringPeriodId') || ''
+            } catch {
+              week = ''
+            }
+            const upstream = espnUpstreamHeaders({ swid, espnS2, week })
+            if (upstream.Cookie) proxyReq.setHeader('Cookie', upstream.Cookie)
+            else if (req.headers.cookie) proxyReq.setHeader('Cookie', req.headers.cookie)
+            proxyReq.setHeader('User-Agent', upstream['User-Agent'])
+            proxyReq.setHeader('x-fantasy-source', upstream['x-fantasy-source'])
+            proxyReq.setHeader('x-fantasy-platform', upstream['x-fantasy-platform'])
+            if (upstream['x-fantasy-filter']) {
+              proxyReq.setHeader('x-fantasy-filter', upstream['x-fantasy-filter'])
             }
             proxyReq.removeHeader('x-swid')
             proxyReq.removeHeader('x-espn-s2')
