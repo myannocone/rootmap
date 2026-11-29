@@ -1,7 +1,7 @@
-function cleanCookieValue(value, name) {
+function cleanCookieValue(value, name, { decode = false } = {}) {
   let text = String(value || '').trim().replace(new RegExp(`^${name}=`, 'i'), '').trim();
   text = text.replace(/^["']|["']$/g, '');
-  if (text.includes('%')) {
+  if (decode && text.includes('%')) {
     try {
       text = decodeURIComponent(text);
     } catch {
@@ -11,9 +11,20 @@ function cleanCookieValue(value, name) {
   return text.replace(/[\r\n]/g, '').trim();
 }
 
+function withSwidBraces(value) {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  if (text.startsWith('{') && text.endsWith('}')) return text;
+  if (/^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/.test(text)) {
+    return `{${text}}`;
+  }
+  return text;
+}
+
 export function espnSessionCookies(swid, espnS2) {
-  const swidValue = cleanCookieValue(swid, 'SWID');
-  const s2Value = cleanCookieValue(espnS2, 'espn_s2');
+  // SWID is stored with curly braces. espn_s2 is forwarded exactly, including any % sequences.
+  const swidValue = withSwidBraces(cleanCookieValue(swid, 'SWID', { decode: true }));
+  const s2Value = cleanCookieValue(espnS2, 'espn_s2', { decode: false });
   if (!swidValue && !s2Value) return null;
   if (!swidValue || !s2Value) {
     throw new Error('Enter both SWID and espn_s2, or leave both blank.');
@@ -57,8 +68,12 @@ export function espnHttpError({ status, body, hadSession = false } = {}) {
     return error;
   }
   if (reason === 'network' || code === 502) {
-    const error = new Error(`Network error reaching ESPN (HTTP ${code || 502}). Check your connection and try again.`);
-    error.status = code || 502;
+    const detail = String(body?.detail || '').trim();
+    const http = code || 502;
+    const error = new Error(detail
+      ? `Network error reaching ESPN (HTTP ${http}): ${detail}`
+      : `Network error reaching ESPN (HTTP ${http}). Check your connection and try again.`);
+    error.status = http;
     error.code = 'ESPN_NETWORK';
     return error;
   }

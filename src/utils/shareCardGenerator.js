@@ -12,6 +12,7 @@ const FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
 const EMERALD = '#10B981';
 const CRIMSON = '#F43F5E';
 const AMBER = '#F59E0B';
+const ICE = '#38BDF8';
 
 const HEADSHOT_INDEX_KEY = 'rootmap_sleeper_headshot_index_v1';
 
@@ -165,29 +166,81 @@ function scoreView(player) {
   return { live, bye, final: finalGame, pregame: false, shown, proj, delta, hasActual: true };
 }
 
-function cardStatus(player) {
-  const exposure = exposureOf(player);
-  const { delta } = scoreView(player);
-  const { forCount, againstCount } = exposure;
-  if (forCount >= 1 && againstCount >= 1) {
-    return { key: 'conflict', color: AMBER, badge: 'CONFLICTED', exposure };
+function playerDisplayName(player) {
+  const name = String(player?.name || 'Player').trim();
+  return name || 'Player';
+}
+
+function tenths(value) {
+  const number = finiteNumber(value);
+  if (number == null) return null;
+  return Math.round(number * 10) / 10;
+}
+
+function threatPointsLabel(view) {
+  const actual = formatPoints(view.shown);
+  const proj = view.proj != null ? formatPoints(view.proj) : null;
+  if (view.hasActual && proj) return `${actual}/${proj}`;
+  if (proj) return `${proj} PROJ`;
+  if (view.hasActual) return actual;
+  return '—';
+}
+
+/**
+ * Opponent-facing banter for the share card and the share sheet.
+ * League counts and conflict labels stay off this copy.
+ */
+export function buildPlayerBragLine(player) {
+  const view = scoreView(player || {});
+  const exposure = exposureOf(player || {});
+  const name = playerDisplayName(player);
+  const threat = exposure.forCount === 0 && (exposure.againstCount > 0 || Boolean(player?.isThreat));
+  const projText = view.proj != null ? formatPoints(view.proj) : '—';
+  const actualText = formatPoints(view.shown);
+  const shownT = tenths(view.shown);
+  const projT = tenths(view.proj);
+  const started = !view.bye && !view.pregame;
+  const ahead = started && shownT != null && projT != null && shownT > projT;
+  const behind = started && shownT != null && projT != null && shownT < projT;
+
+  if (threat) {
+    return {
+      key: 'enemy',
+      tag: 'PUBLIC ENEMY #1',
+      color: CRIMSON,
+      text: `Public Enemy #1 on the board — ${name} (${threatPointsLabel(view)}). · RootMap`
+    };
   }
-  if (againstCount >= 2 && forCount === 0) {
-    return { key: 'against', color: CRIMSON, badge: `${againstCount}X AGAINST`, exposure };
+  if (!view.bye && view.pregame) {
+    return {
+      key: 'pregame',
+      tag: 'LOCKED IN FOR KICKOFF',
+      color: AMBER,
+      text: `${name} locked in for kickoff (${projText} PROJ). · RootMap`
+    };
   }
-  if (forCount >= 2 && againstCount === 0) {
-    return { key: 'for', color: EMERALD, badge: `${forCount}X FOR`, exposure };
+  if (ahead) {
+    return {
+      key: 'cooking',
+      tag: 'COOKING THE PROJECTION',
+      color: EMERALD,
+      text: `${name} is cooking the projection (${actualText} vs ${projText} PROJ) — tip your hat. · RootMap`
+    };
   }
-  if (delta != null && delta > 0) {
-    return { key: 'for', color: EMERALD, badge: `${formatSigned(delta)} OVER PROJ`, exposure };
+  if (behind) {
+    return {
+      key: 'cold',
+      tag: 'COLD NIGHT AT THE OFFICE',
+      color: ICE,
+      text: `Cold night at the office for ${name} (${actualText} vs ${projText} PROJ). · RootMap`
+    };
   }
-  if (againstCount > 0 && forCount === 0) {
-    return { key: 'against', color: CRIMSON, badge: 'AGAINST', exposure };
-  }
-  if (forCount > 0) {
-    return { key: 'for', color: EMERALD, badge: 'FOR', exposure };
-  }
-  return { key: 'neutral', color: '#64748B', badge: 'ROOTMAP', exposure };
+  return {
+    key: 'neutral',
+    tag: '',
+    color: '#64748B',
+    text: `${name} · RootMap`
+  };
 }
 
 function isDefense(player) {
@@ -380,13 +433,12 @@ function drawHeaderLockup(ctx, logo, x, y) {
   return size;
 }
 
-function drawBadge(ctx, text, color, right, cy) {
-  ctx.font = `800 28px ${FONT}`;
-  const label = ellipsis(ctx, text, 420);
-  const width = Math.min(520, Math.ceil(ctx.measureText(label).width) + 48);
-  const height = 64;
-  const x = right - width;
-  const y = cy - height / 2;
+function drawBanterTag(ctx, text, color, cx, y, maxWidth) {
+  ctx.font = `800 26px ${FONT}`;
+  const label = ellipsis(ctx, text, Math.max(80, maxWidth - 48));
+  const width = Math.min(maxWidth, Math.ceil(ctx.measureText(label).width) + 44);
+  const height = 52;
+  const x = cx - width / 2;
   roundRectPath(ctx, x, y, width, height, height / 2);
   ctx.fillStyle = hexAlpha(color, 0.16);
   ctx.fill();
@@ -396,7 +448,8 @@ function drawBadge(ctx, text, color, right, cy) {
   ctx.fillStyle = '#F8FAFC';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(label, x + width / 2, cy + 1);
+  ctx.fillText(label, cx, y + height / 2 + 1);
+  return y + height;
 }
 
 function drawHeadshot(ctx, player, headshot, cx, cy, radius, color) {
@@ -668,20 +721,20 @@ function paintCard(player, assets) {
   ctx.imageSmoothingQuality = 'high';
   ctx.scale(CARD_SCALE, CARD_SCALE);
 
-  const status = cardStatus(player);
+  const line = buildPlayerBragLine(player);
+  const exposure = exposureOf(player);
   const view = scoreView(player);
   const box = { x: 36, y: 36, w: 1008, h: 1278, r: 56 };
-  drawSlab(ctx, box, status.color);
+  drawSlab(ctx, box, line.color);
 
   const logoX = box.x + 40;
   const logoY = box.y + 36;
   const logoSize = drawHeaderLockup(ctx, assets.logo, logoX, logoY);
-  drawBadge(ctx, status.badge, status.color, box.x + box.w - 40, logoY + logoSize / 2);
 
   const avatarR = 156;
   const cx = DESIGN_WIDTH / 2;
   const cy = logoY + logoSize + 22 + avatarR;
-  drawHeadshot(ctx, player, assets.headshot, cx, cy, avatarR, status.color);
+  drawHeadshot(ctx, player, assets.headshot, cx, cy, avatarR, line.color);
 
   let y = cy + avatarR + 64;
   ctx.font = `800 60px ${FONT}`;
@@ -713,7 +766,11 @@ function paintCard(player, assets) {
   ctx.fillText(caption, scoreX + scoreW + 16, scoreY - 14);
 
   const pillBottom = drawDeltaPill(ctx, view, cx, scoreY + 28);
-  drawStakes(ctx, status.exposure, box.x + 56, pillBottom + 54, box.w - 112);
+  // Sit the banter tag under the score and projection pill, above the stakes bar.
+  const tagBottom = line.tag
+    ? drawBanterTag(ctx, line.tag, line.color, cx, pillBottom + 18, box.w - 120)
+    : pillBottom;
+  drawStakes(ctx, exposure, box.x + 56, tagBottom + (line.tag ? 32 : 54), box.w - 112);
   drawFooter(ctx, box);
   return canvas;
 }
@@ -835,10 +892,10 @@ async function shareOnWeb(dataUrl, title, text, filename) {
  */
 export async function sharePlayerBragCard(player) {
   const dataUrl = await renderPlayerBragCardDataUrl(player || {});
-  const status = cardStatus(player || {});
+  const line = buildPlayerBragLine(player || {});
   const name = String(player?.name || 'Player').trim() || 'Player';
   const title = `RootMap · ${name}`;
-  const text = `${name} · ${status.badge} on RootMap`;
+  const text = line.text;
   const filename = shareFilename(player);
   const native = await shareWithCapacitor(dataUrl, title, text, filename);
   if (native === 'done' || native === 'canceled') return;

@@ -2764,10 +2764,7 @@ export default function App() {
   const [espnBusy, setEspnBusy] = useState('');
   const [espnSigningIn, setEspnSigningIn] = useState(false);
   const [espnError, setEspnError] = useState('');
-  const [espnPrivateOpen, setEspnPrivateOpen] = useState(() => {
-    const saved = readEspnSession();
-    return Boolean(saved?.swid && saved?.espnS2);
-  });
+  const [espnPrivateOpen, setEspnPrivateOpen] = useState(false);
   const [espnSwid, setEspnSwid] = useState(() => readEspnSession()?.swid || '');
   const [espnS2, setEspnS2] = useState(() => readEspnSession()?.espnS2 || '');
   const [espnNativeSession, setEspnNativeSession] = useState(() => {
@@ -4141,7 +4138,6 @@ export default function App() {
         setEspnSwid((current) => String(current || '').trim() || swid);
         setEspnS2((current) => String(current || '').trim() || s2);
         setEspnNativeSession((current) => current || { swid, espnS2: s2 });
-        setEspnPrivateOpen(true);
         fetchEspnFanLeagues({ swid, espnS2: s2 })
           .then((choices) => {
             setEspnLeagueChoices(choices);
@@ -4300,7 +4296,6 @@ export default function App() {
         setEspnSwid(swid);
         setEspnS2(espnS2Value);
         setEspnNativeSession({ swid, espnS2: espnS2Value });
-        setEspnPrivateOpen(true);
         if (leagueId) setEspnLeagueId(leagueId);
         setEspnTeamId(teamId);
         storeEspnSession({ swid, espnS2: espnS2Value, leagueId, teamId });
@@ -4366,7 +4361,6 @@ export default function App() {
       setEspnSwid(swid);
       setEspnS2(s2);
       setEspnNativeSession({ swid, espnS2: s2 });
-      setEspnPrivateOpen(true);
     }
     setEspnError('');
     setEspnBusy('Loading that ESPN league…');
@@ -7418,9 +7412,7 @@ export default function App() {
                   Connect / Import League
                 </h3>
                 <p className={`text-xs mt-1 leading-relaxed ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                  {Capacitor.isNativePlatform()
-                    ? 'Public leagues load from an ID. Sign in on ESPN and this device can also open private leagues.'
-                    : 'Public leagues load from an ID. Private leagues use the iOS app, ESPN cookies, or a pasted matchup.'}
+                  Sign in to ESPN, enter the league ID, and load the league.
                 </p>
               </div>
               <button
@@ -7448,35 +7440,14 @@ export default function App() {
                 {espnSigningIn ? 'Signing in…' : 'Sign in to ESPN'}
               </button>
             ) : (
-              <section
-                aria-labelledby="espn-private-signin"
-                className={`rounded-2xl border p-3 space-y-3 ${
-                  isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-700 bg-slate-950'
-                }`}
+              <a
+                href={ESPN_LOGIN_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center justify-center w-full min-h-12 rounded-2xl bg-red-600 hover:bg-red-500 text-white text-sm font-black shadow-lg"
               >
-                <div>
-                  <h4 id="espn-private-signin" className={`text-sm font-black ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                    Private League Sign-In
-                  </h4>
-                  <p className={`text-xs mt-1 leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
-                    On iPhone, open the RootMap app and tap Sign in to ESPN. In Safari or a Home Screen app, connect a private league with the steps below.
-                  </p>
-                </div>
-                <ol className={`list-decimal pl-4 space-y-1.5 text-xs leading-snug ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
-                  <li>Use the iOS app and tap Sign in to ESPN. The phone keeps that session and refreshes the league each week.</li>
-                  <li>Paste SWID and espn_s2 from your espn.com cookies. Both stay on this device for weekly refreshes.</li>
-                  <li>Copy the full matchup page and paste it in the box at the bottom.</li>
-                </ol>
-                <a
-                  href={ESPN_FANTASY_URL}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex items-center justify-center w-full min-h-11 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-black"
-                >
-                  Open fantasy.espn.com
-                </a>
-                {espnCookieFields}
-              </section>
+                Sign in to ESPN
+              </a>
             )}
 
             {espnLeagueChoices.length > 1 && (
@@ -7537,32 +7508,6 @@ export default function App() {
               <p className={`text-xs leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
                 Signed in on ESPN. This device keeps that session and refreshes the league each week. The password is not saved.
               </p>
-            )}
-
-            {Capacitor.isNativePlatform() && (
-              <div>
-                <button
-                  type="button"
-                  aria-expanded={espnPrivateOpen}
-                  onClick={() => setEspnPrivateOpen((open) => !open)}
-                  className={`w-full text-left text-[11px] font-black ${isLight ? 'text-slate-700' : 'text-slate-200'}`}
-                >
-                  {espnPrivateOpen ? '▾' : '▸'} Private league: SWID and espn_s2
-                </button>
-                {espnPrivateOpen && (
-                  <div className="mt-2 space-y-2">
-                    {espnCookieFields}
-                    <a
-                      href={ESPN_LOGIN_URL}
-                      target="_blank"
-                      rel="noreferrer"
-                      className={`inline-flex text-[11px] font-black underline ${isLight ? 'text-red-700' : 'text-red-300'}`}
-                    >
-                      Open ESPN sign-in
-                    </a>
-                  </div>
-                )}
-              </div>
             )}
 
             <div className="grid grid-cols-2 gap-2">
@@ -7667,6 +7612,30 @@ export default function App() {
                 {espnError}
               </div>
             )}
+
+            <div>
+              <button
+                type="button"
+                aria-expanded={espnPrivateOpen}
+                onClick={() => setEspnPrivateOpen((open) => !open)}
+                className={`w-full text-left text-[11px] font-black ${isLight ? 'text-slate-700' : 'text-slate-200'}`}
+              >
+                {espnPrivateOpen ? '▾' : '▸'} Advanced / Manual Cookies
+              </button>
+              {espnPrivateOpen && (
+                <div className="mt-2 space-y-2">
+                  {espnCookieFields}
+                  <a
+                    href={ESPN_FANTASY_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={`inline-flex text-[11px] font-black underline ${isLight ? 'text-red-700' : 'text-red-300'}`}
+                  >
+                    Open fantasy.espn.com
+                  </a>
+                </div>
+              )}
+            </div>
 
             <div className={`pt-2 border-t space-y-2 ${isLight ? 'border-slate-100' : 'border-slate-800'}`}>
               <p className={`text-xs leading-relaxed ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
