@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useMemo, useRef } from 'react';
+﻿import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import RootMapLogo from './components/Logo';
 import ProPaywall from './components/ProPaywall';
@@ -20,6 +20,7 @@ import {
   sumListedStarterProjections
 } from './utils/matchupLineup';
 import { compareSlateGamePlayers, kickoffMillis, sortGamesByKickoff } from './utils/slateGameOrder';
+import { slateHeaderTeamColor } from './utils/slateHeaderContrast';
 import {
   backfillPlayerTeam,
   canonTeamCode,
@@ -1126,14 +1127,12 @@ function buildPlayerMasterIndex(leagueList, games = [], defenseLeagues = null, l
     item.projPoints = preferFiniteNumber(item.projPoints, player?.projPoints ?? player?.projected ?? player?.projectedPoints, { preferPositive: true });
     item.projectedPoints = preferFiniteNumber(item.projectedPoints, player?.projectedPoints ?? player?.projPoints, { preferPositive: true });
     if (player?.hasActualLine === true) {
-      const incomingActual = finiteNumber(player?.actualPoints) ?? 0;
-      item.actualPoints = incomingActual;
-      item.points = incomingActual;
+      publishLiveActual(item, finiteNumber(player?.actualPoints) ?? 0);
       item.hasActualLine = true;
       item.unplayed = false;
       if (player?.scoringSource) item.scoringSource = player.scoringSource;
     } else if (player?.hasActualLine === false || player?.unplayed === true) {
-      if (item.hasActualLine !== true) {
+      if (item.hasActualLine !== true && !(finiteNumber(item.actualPoints) > 0)) {
         item.actualPoints = 0;
         item.points = 0;
         item.hasActualLine = false;
@@ -1141,7 +1140,7 @@ function buildPlayerMasterIndex(leagueList, games = [], defenseLeagues = null, l
         if (player?.scoringSource === 'espn') item.scoringSource = 'espn';
       }
     } else {
-      item.actualPoints = preferFiniteNumber(item.actualPoints, player?.actualPoints, { preferPositive: true });
+      publishLiveActual(item, player?.actualPoints);
     }
     if (player?.sleeperId) item.sleeperId = String(player.sleeperId);
     if (player?.scoringKey) item.scoringKey = player.scoringKey;
@@ -1189,6 +1188,16 @@ function finiteNumber(value) {
   if (value == null || value === '') return null;
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
+}
+
+/** Keep the higher live total when the same player is reported by more than one league. */
+function publishLiveActual(item, incoming) {
+  const next = finiteNumber(incoming);
+  if (next == null) return;
+  const prev = finiteNumber(item.actualPoints);
+  const chosen = prev == null ? next : Math.max(prev, next);
+  item.actualPoints = chosen;
+  item.points = chosen;
 }
 
 function clockIsLive(clock) {
@@ -1464,11 +1473,19 @@ function applyLiveToPlayer(player, games, liveScores, now = new Date(), sleeperP
     if (finiteNumber(player.actualPoints) != null) player.points = player.actualPoints;
     return player;
   }
-  const storedActual = finiteNumber(player.actualPoints);
-  const needsPublicLine = !player.sleeperId && (storedActual == null || storedActual === 0);
-  if (live?.actual != null && live.started && phase !== 'UPCOMING' && (player.sleeperId || needsPublicLine)) {
-    player.actualPoints = preferFiniteNumber(player.actualPoints, live.actual, { preferPositive: true });
-    if (finiteNumber(player.actualPoints) != null) player.points = player.actualPoints;
+  const liveActual = finiteNumber(live?.actual);
+  if (liveActual != null && live?.started && phase !== 'UPCOMING') {
+    const storedActual = finiteNumber(player.actualPoints);
+    // A rising public line replaces a frozen total. A lower generic line does not
+    // wipe a higher league-scored total that the fantasy parser already published.
+    if (storedActual == null || liveActual >= storedActual) {
+      player.actualPoints = liveActual;
+      player.points = liveActual;
+    } else {
+      player.points = storedActual;
+    }
+  } else if (finiteNumber(player.actualPoints) != null) {
+    player.points = player.actualPoints;
   }
   return player;
 }
@@ -1534,8 +1551,8 @@ function hydrateLeagueForMatchups(league, games, liveScores, sleeperPlayers = nu
       if (!espnScored && allowSleeperForPlayer && !playerUsesYahooNativePoints(copy)) {
         const masterActual = finiteNumber(master.actualPoints) ?? finiteNumber(master.points);
         const localActual = finiteNumber(copy.actualPoints) ?? finiteNumber(copy.points);
-        if ((localActual == null || localActual === 0) && masterActual != null && masterActual !== 0) {
-          copy.actualPoints = master.actualPoints ?? masterActual;
+        if (masterActual != null && (localActual == null || masterActual > localActual)) {
+          copy.actualPoints = masterActual;
           copy.points = masterActual;
         }
         const masterProj = finiteNumber(master.projPoints);
@@ -2714,6 +2731,7 @@ export default function App() {
   const weekPinnedRef = useRef(false);
   const lineupRefreshRef = useRef(null);
   const lineupForceRef = useRef(false);
+  const lineupSyncStartedRef = useRef(0);
   const lineupQuietRef = useRef(true);
   const lineupSyncTokenRef = useRef(0);
   const manualRefreshRef = useRef(false);
@@ -3262,6 +3280,21 @@ export default function App() {
     tapHaptic();
   };
 
+  const queueLiveFantasySync = useCallback(() => {
+    if (manualRefreshRef.current) return;
+    const started = lineupSyncStartedRef.current;
+    const age = started ? Date.now() - started : Infinity;
+    // Let an in-flight parser finish. A new nonce would cancel it and the
+    // clock would keep moving while player points never landed.
+    if (leagueRefreshingRef.current && age < 90000) return;
+    lineupForceRef.current = true;
+    lineupQuietRef.current = true;
+    leagueRefreshingRef.current = true;
+    lineupSyncStartedRef.current = Date.now();
+    setLeagueRefreshing(true);
+    setLineupRefreshNonce((n) => n + 1);
+  }, []);
+
   useEffect(() => {
     requestWeekRef.current = selectedWeek;
     gamesSigRef.current = '';
@@ -3269,11 +3302,12 @@ export default function App() {
     const tick = () => {
       const active = (gamesRef.current || []).some((game) => gamePhase(game) === 'IN_PROGRESS');
       refreshLiveSlate(selectedWeek, { forceRefresh: active });
+      if (active) queueLiveFantasySync();
     };
     tick();
     const interval = setInterval(tick, 60000);
     return () => clearInterval(interval);
-  }, [selectedWeek]);
+  }, [selectedWeek, queueLiveFantasySync]);
 
   useEffect(() => {
     let cancelled = false;
@@ -3323,21 +3357,9 @@ export default function App() {
 
   useEffect(() => {
     if (!liveWindow) return undefined;
-    const tick = () => {
-      if (manualRefreshRef.current) return;
-      lineupForceRef.current = true;
-      lineupQuietRef.current = true;
-      leagueRefreshingRef.current = true;
-      setLeagueRefreshing(true);
-      setLineupRefreshNonce((n) => n + 1);
-    };
-    const delay = window.setTimeout(tick, 800);
-    const interval = window.setInterval(tick, 60000);
-    return () => {
-      window.clearTimeout(delay);
-      window.clearInterval(interval);
-    };
-  }, [liveWindow, selectedWeek]);
+    const delay = window.setTimeout(() => queueLiveFantasySync(), 800);
+    return () => window.clearTimeout(delay);
+  }, [liveWindow, selectedWeek, queueLiveFantasySync]);
 
   useEffect(() => {
     const week = Number(selectedWeek);
@@ -3348,10 +3370,11 @@ export default function App() {
     lineupForceRef.current = false;
     lineupQuietRef.current = true;
     if (!week || (!forceRefresh && lineupRefreshRef.current === week)) {
+      leagueRefreshingRef.current = false;
+      lineupSyncStartedRef.current = 0;
+      setLeagueRefreshing(false);
       if (!quiet) {
         manualRefreshRef.current = false;
-        leagueRefreshingRef.current = false;
-        setLeagueRefreshing(false);
         showBriefSyncStatus(week ? 'Scores refreshed.' : 'Could not refresh scores.', week ? 2800 : 4500);
       }
       return undefined;
@@ -3361,6 +3384,7 @@ export default function App() {
     const token = ++lineupSyncTokenRef.current;
     const stale = () => cancelled || lineupSyncTokenRef.current !== token;
     const refreshStoredLineups = async () => {
+      if (!lineupSyncStartedRef.current) lineupSyncStartedRef.current = Date.now();
       leagueRefreshingRef.current = true;
       setLeagueRefreshing(true);
       if (!quiet) {
@@ -3505,6 +3529,7 @@ export default function App() {
         if (lineupSyncTokenRef.current === token) {
           manualRefreshRef.current = false;
           leagueRefreshingRef.current = false;
+          lineupSyncStartedRef.current = 0;
           setLeagueRefreshing(false);
           if (!quiet) setSyncStatus('');
         }
@@ -3528,6 +3553,7 @@ export default function App() {
       }
       if (lineupSyncTokenRef.current === token) {
         leagueRefreshingRef.current = false;
+        lineupSyncStartedRef.current = 0;
         setLeagueRefreshing(false);
       }
       finished = true;
@@ -3588,6 +3614,7 @@ export default function App() {
       if (lineupSyncTokenRef.current === token) {
         manualRefreshRef.current = false;
         leagueRefreshingRef.current = false;
+        lineupSyncStartedRef.current = 0;
         setLeagueRefreshing(false);
         if (!quiet) showBriefSyncStatus('Could not refresh scores.', 4500);
       }
@@ -5657,6 +5684,10 @@ export default function App() {
               const liveGame = game.gameStatus === 'IN_PROGRESS' || /\bLIVE\b/i.test(`${game.status || ''} ${game.time || ''}`);
               const awayColor = NFLPrimary(game.away);
               const homeColor = NFLPrimary(game.home);
+              const awayLabel = String(game.away || game.awayName || '').trim() || 'AWAY';
+              const homeLabel = String(game.home || game.homeName || '').trim() || 'HOME';
+              const awayLabelColor = slateHeaderTeamColor(awayColor, { isLight, side: 'away' });
+              const homeLabelColor = slateHeaderTeamColor(homeColor, { isLight, side: 'home' });
               return (
                 <div
                   key={game.id}
@@ -5675,15 +5706,15 @@ export default function App() {
                   <div className={`px-3 py-2.5 border-b ${isLight ? 'border-slate-100' : 'border-slate-800'}`}>
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className={`font-extrabold text-sm tracking-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                            <span style={{ color: awayColor }}>{game.away}</span>
-                            <span className={`mx-1 tabular-nums ${isLight ? 'text-slate-900' : 'text-white'}`}>{game.awayScore || 0}</span>
+                        <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 overflow-visible">
+                          <span className={`inline-flex shrink-0 items-baseline overflow-visible whitespace-nowrap font-extrabold text-sm tracking-tight ${isLight ? 'text-slate-900' : 'text-[#F8FAFC]'}`}>
+                            <span className="inline-block min-w-[1.5rem] overflow-visible" style={{ color: awayLabelColor }}>{awayLabel}</span>
+                            <span className={`mx-1 tabular-nums ${isLight ? 'text-slate-900' : 'text-[#F8FAFC]'}`}>{game.awayScore || 0}</span>
                           </span>
-                          <span className={`text-[10px] font-black ${isLight ? 'text-slate-400' : 'text-slate-500'}`}>VS</span>
-                          <span className={`font-extrabold text-sm tracking-tight text-right ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                            <span className={`mr-1 tabular-nums ${isLight ? 'text-slate-900' : 'text-white'}`}>{game.homeScore || 0}</span>
-                            <span style={{ color: homeColor }}>{game.home}</span>
+                          <span className={`text-center text-[10px] font-black ${isLight ? 'text-slate-400' : 'text-slate-500'}`}>VS</span>
+                          <span className={`inline-flex shrink-0 items-baseline justify-end overflow-visible whitespace-nowrap text-right font-extrabold text-sm tracking-tight ${isLight ? 'text-slate-900' : 'text-[#F8FAFC]'}`}>
+                            <span className={`mr-1 tabular-nums ${isLight ? 'text-slate-900' : 'text-[#F8FAFC]'}`}>{game.homeScore || 0}</span>
+                            <span className="inline-block overflow-visible" style={{ color: homeLabelColor }}>{homeLabel}</span>
                           </span>
                         </div>
                         <div className="flex items-center justify-between gap-2">

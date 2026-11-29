@@ -204,6 +204,55 @@ function leagueRichness(league) {
     + (yahooTeamNumOf(league) ? 1 : 0);
 }
 
+function finiteScore(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function listActualTotal(list) {
+  if (!Array.isArray(list) || !list.length) return null;
+  let total = 0;
+  let saw = false;
+  list.forEach((player) => {
+    const actual = finiteScore(player?.actualPoints);
+    const points = finiteScore(player?.points);
+    const value = actual != null ? actual : points;
+    if (value == null) return;
+    saw = true;
+    total += value;
+  });
+  return saw ? total : null;
+}
+
+function firstRoster(league, keys) {
+  for (const key of keys) {
+    const list = league?.[key];
+    if (Array.isArray(list) && list.length) return list;
+  }
+  const nested = keys.includes('starters') ? league?.userTeam?.starters : league?.oppTeam?.starters;
+  if (Array.isArray(nested) && nested.length) return nested;
+  return null;
+}
+
+/** Live scoring weight so a fresh parse wins over a richer but stale duplicate. */
+function scoringSnapshot(league) {
+  const portfolio = firstRoster(league, ['portfolio', 'starters']);
+  const threats = firstRoster(league, ['threats', 'opponentStarters']);
+  const players = (listActualTotal(portfolio) || 0) + (listActualTotal(threats) || 0);
+  const board = (finiteScore(league?.myScore) || 0) + (finiteScore(league?.oppScore) || 0);
+  return { portfolio, threats, players, board };
+}
+
+function fresherSnapshot(existingSnap, incomingSnap) {
+  if (incomingSnap.players !== existingSnap.players) {
+    return incomingSnap.players > existingSnap.players ? 'incoming' : 'existing';
+  }
+  if (incomingSnap.board !== existingSnap.board) {
+    return incomingSnap.board > existingSnap.board ? 'incoming' : 'existing';
+  }
+  return null;
+}
+
 function mergeDuplicateLeague(existing, incoming) {
   const primary = leagueRichness(existing) >= leagueRichness(incoming) ? existing : incoming;
   const secondary = primary === existing ? incoming : existing;
@@ -214,6 +263,11 @@ function mergeDuplicateLeague(existing, incoming) {
   const preferredId = leagueKey && String(leagueKey).includes('.l.')
     ? `yahoo-${leagueKey}`
     : (existing?.id || incoming?.id);
+  const existingSnap = scoringSnapshot(existing);
+  const incomingSnap = scoringSnapshot(incoming);
+  const fresher = fresherSnapshot(existingSnap, incomingSnap);
+  const scoring = fresher === 'incoming' ? incoming : (fresher === 'existing' ? existing : null);
+  const scoringSnap = fresher === 'incoming' ? incomingSnap : (fresher === 'existing' ? existingSnap : null);
   return {
     ...secondary,
     ...primary,
@@ -226,7 +280,26 @@ function mergeDuplicateLeague(existing, incoming) {
     teamKey: existing?.teamKey || incoming?.teamKey || primary.teamKey,
     sleeperLeagueId: existing?.sleeperLeagueId || incoming?.sleeperLeagueId,
     espnLeagueId: existing?.espnLeagueId || incoming?.espnLeagueId,
-    espnTeamId: existing?.espnTeamId || incoming?.espnTeamId
+    espnTeamId: existing?.espnTeamId || incoming?.espnTeamId,
+    ...(scoring ? {
+      portfolio: scoringSnap.portfolio || scoring.portfolio || primary.portfolio,
+      starters: (Array.isArray(scoring.starters) && scoring.starters.length ? scoring.starters : null)
+        || scoringSnap.portfolio
+        || scoring.portfolio
+        || primary.starters,
+      threats: scoringSnap.threats || scoring.threats || primary.threats,
+      opponentStarters: (Array.isArray(scoring.opponentStarters) && scoring.opponentStarters.length
+        ? scoring.opponentStarters
+        : null)
+        || scoringSnap.threats
+        || scoring.threats
+        || primary.opponentStarters,
+      myScore: scoring.myScore ?? primary.myScore,
+      oppScore: scoring.oppScore ?? primary.oppScore,
+      userTeam: scoring.userTeam || primary.userTeam,
+      oppTeam: scoring.oppTeam || primary.oppTeam,
+      bench: scoring.bench || primary.bench
+    } : {})
   };
 }
 
