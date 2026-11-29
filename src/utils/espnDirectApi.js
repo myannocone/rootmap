@@ -1,5 +1,5 @@
-import { Capacitor } from '@capacitor/core';
-import { ESPN_LEAGUE_VIEWS } from '../../lib/espnUpstream.js';
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import { ESPN_LEAGUE_VIEWS, espnUpstreamHeaders } from '../../lib/espnUpstream.js';
 import { activeOrProjected, isActiveEspnSlot } from './activeLineup.js';
 import { espnHttpError, espnSessionCookies, espnTransportError, resolveEspnLeagueCookies } from './espnErrors.js';
 import { sortStartersBySlot, sumListedStarterActuals, sumListedStarterProjections } from './matchupLineup.js';
@@ -129,6 +129,82 @@ function assertSeasonAndWeek(season, week) {
 
 export { espnSessionCookies } from './espnErrors.js';
 
+function sessionTransportHeaders(session) {
+  if (!session?.swid || !session?.espnS2) return { Accept: 'application/json' };
+  return {
+    Accept: 'application/json',
+    'X-SWID': encodeURIComponent(session.swid),
+    'X-ESPN-S2': encodeURIComponent(session.espnS2)
+  };
+}
+
+function directEspnHeaders(session, week) {
+  return espnUpstreamHeaders({
+    swid: session?.swid || '',
+    espnS2: session?.espnS2 || '',
+    week
+  });
+}
+
+function nativeHttpAvailable() {
+  return Boolean(Capacitor.isNativePlatform?.() && CapacitorHttp && typeof CapacitorHttp.get === 'function');
+}
+
+async function nativeHttpGet(url, headers) {
+  const response = await CapacitorHttp.get({
+    url,
+    headers,
+    responseType: 'json',
+    connectTimeout: 20000,
+    readTimeout: 20000
+  });
+  return {
+    status: Number(response?.status) || 0,
+    data: response?.data
+  };
+}
+
+function coerceLeaguePayload(status, data, hadSession) {
+  let league = data;
+  if (typeof data === 'string') {
+    const text = data.trim();
+    if (!text) {
+      throw espnHttpError({
+        status,
+        body: { error: `ESPN returned HTTP ${status || 'unknown'}.` },
+        hadSession
+      });
+    }
+    try {
+      league = JSON.parse(text);
+    } catch {
+      throw espnHttpError({
+        status,
+        body: { error: text.slice(0, 280) },
+        hadSession
+      });
+    }
+  }
+  if (!status || status < 200 || status >= 300) {
+    const body = league && typeof league === 'object'
+      ? league
+      : { error: `ESPN returned HTTP ${status || 'unknown'}.` };
+    throw espnHttpError({ status: status || 502, body, hadSession });
+  }
+  if (league && typeof league === 'object' && !Array.isArray(league.teams) && (league.messages || league.details || league.error)) {
+    throw espnHttpError({ status: status || 401, body: league, hadSession });
+  }
+  if (!league || typeof league !== 'object' || !Array.isArray(league.teams)) {
+    throw new Error('League ID not found.');
+  }
+  return league;
+}
+
+async function readFetchLeague(response, hadSession) {
+  const text = await response.text();
+  return coerceLeaguePayload(response.status, text, hadSession);
+}
+
 export async function fetchEspnFanLeagues({ swid = '', espnS2 = '' } = {}) {
   let session = null;
   try {
@@ -141,20 +217,21 @@ export async function fetchEspnFanLeagues({ swid = '', espnS2 = '' } = {}) {
   const url = import.meta.env.DEV || !Capacitor.isNativePlatform()
     ? path
     : `${SITE_ORIGIN}${path}`;
-  let response;
+  const headers = sessionTransportHeaders(session);
+  let body = null;
   try {
-    response = await fetch(url, {
-      headers: {
-        Accept: 'application/json',
-        'X-SWID': encodeURIComponent(session.swid),
-        'X-ESPN-S2': encodeURIComponent(session.espnS2)
-      }
-    });
+    if (nativeHttpAvailable() && !import.meta.env.DEV) {
+      const response = await nativeHttpGet(url, headers);
+      if (!response.status || response.status < 200 || response.status >= 300) return [];
+      body = typeof response.data === 'string' ? JSON.parse(response.data) : response.data;
+    } else {
+      const response = await fetch(url, { headers });
+      if (!response.ok) return [];
+      body = await response.json().catch(() => null);
+    }
   } catch {
     return [];
   }
-  if (!response.ok) return [];
-  const body = await response.json().catch(() => null);
   const leagues = Array.isArray(body?.leagues) ? body.leagues : [];
   return leagues
     .map((league) => ({
@@ -180,15 +257,20 @@ export async function fetchEspnLeague({
   if (!/^\d+$/.test(id)) throw new Error('Enter an ESPN league ID.');
   const { year, weekNumber } = assertSeasonAndWeek(season, week);
   const session = resolveEspnLeagueCookies({ swid, espnS2 });
+  const hadSession = Boolean(session);
   const url = clientEspnUrl({ season: year, leagueId: id, week: weekNumber, forceRefresh });
-  const headers = {
-    Accept: 'application/json',
-    'Cache-Control': 'no-cache'
-  };
-  if (session) {
-    headers['X-SWID'] = encodeURIComponent(session.swid);
-    headers['X-ESPN-S2'] = encodeURIComponent(session.espnS2);
+  if (nativeHttpAvailable() && !import.meta.env.DEV) {
+    return fetchEspnLeagueNative({
+      season: year,
+      leagueId: id,
+      week: weekNumber,
+      session,
+      hadSession,
+      proxyUrl: url,
+      forceRefresh
+    });
   }
+  const headers = sessionTransportHeaders(session);
   let response;
   try {
     const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
@@ -198,27 +280,54 @@ export async function fetchEspnLeague({
   } catch (error) {
     throw espnTransportError(error);
   }
-  if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    throw espnHttpError({ status: response.status, body, hadSession: Boolean(session) });
-  }
-  let league;
+  return readFetchLeague(response, hadSession);
+}
+
+function shouldRetryDirectOnProxy(error) {
+  const status = Number(error?.status);
+  if (!Number.isFinite(status) || status <= 0) return true;
+  // URLSession can drop a manual Cookie header and ESPN then answers 401/403.
+  return status === 401 || status === 403;
+}
+
+async function fetchEspnLeagueNative({
+  season,
+  leagueId,
+  week,
+  session,
+  hadSession,
+  proxyUrl,
+  forceRefresh
+}) {
+  const directUrl = forceRefresh
+    ? `${espnLeagueUrl({ season, leagueId, week })}&_=${Date.now()}`
+    : espnLeagueUrl({ season, leagueId, week });
+  let directError = null;
   try {
-    league = await response.json();
-  } catch {
-    throw espnHttpError({
-      status: response.status,
-      body: { error: 'ESPN returned a response that was not JSON.' },
-      hadSession: Boolean(session)
-    });
+    const response = await nativeHttpGet(directUrl, directEspnHeaders(session, week));
+    if (!response.status) throw espnTransportError(new Error('Native HTTP returned no status'));
+    return coerceLeaguePayload(response.status, response.data, hadSession);
+  } catch (error) {
+    if (!shouldRetryDirectOnProxy(error)) throw error;
+    directError = error;
   }
-  if (league && typeof league === 'object' && !Array.isArray(league.teams) && (league.messages || league.details)) {
-    throw espnHttpError({ status: response.status || 401, body: league, hadSession: Boolean(session) });
+  try {
+    const response = await nativeHttpGet(proxyUrl, sessionTransportHeaders(session));
+    if (!response.status) throw espnTransportError(new Error('Native HTTP returned no status'));
+    return coerceLeaguePayload(response.status, response.data, hadSession);
+  } catch (error) {
+    if (Number(error?.status) > 0) throw error;
+    if (Number(directError?.status) > 0) throw directError;
+    try {
+      const response = await fetch(proxyUrl, {
+        headers: sessionTransportHeaders(session),
+        cache: 'no-store'
+      });
+      return readFetchLeague(response, hadSession);
+    } catch (fetchError) {
+      throw espnTransportError(fetchError);
+    }
   }
-  if (!league || typeof league !== 'object' || !Array.isArray(league.teams)) {
-    throw new Error('League ID not found.');
-  }
-  return league;
 }
 
 export function espnTeamName(team) {

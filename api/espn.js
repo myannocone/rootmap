@@ -94,14 +94,42 @@ async function discoverLeagues(res, swid, espnS2) {
   }
 }
 
-function applyCors(res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+function requestOrigin(req) {
+  return String(headerValue(req, 'origin') || '').trim();
+}
+
+function allowedAppOrigin(origin) {
+  if (!origin) return false;
+  if (origin === 'capacitor://localhost' || origin === 'ionic://localhost') return true;
+  if (origin === 'http://localhost' || origin === 'https://localhost') return true;
+  if (/^https?:\/\/localhost:\d+$/.test(origin)) return true;
+  if (origin === 'https://rootmap-wine.vercel.app') return true;
+  return false;
+}
+
+function applyCors(req, res) {
+  const origin = requestOrigin(req);
+  // Echo the Capacitor iOS origin. A bare * is dropped by some WKWebView preflights.
+  const allowOrigin = allowedAppOrigin(origin) ? origin : '*';
+  res.setHeader('Access-Control-Allow-Origin', allowOrigin);
+  res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept, X-SWID, X-ESPN-S2, x-fantasy-filter');
+  res.setHeader(
+    'Access-Control-Allow-Headers',
+    'Content-Type, Accept, Cache-Control, X-SWID, X-ESPN-S2, x-fantasy-filter'
+  );
+  res.setHeader('Access-Control-Max-Age', '86400');
+}
+
+function incomingSecret(req, queryName, headerName) {
+  const fromHeader = headerValue(req, headerName);
+  // Headers are encodeURIComponent'd once by the app. Decode that hop only.
+  if (fromHeader) return decodeOnce(fromHeader).trim();
+  return String(queryValue(req, queryName) || '').trim();
 }
 
 export default async function handler(req, res) {
-  applyCors(res);
+  applyCors(req, res);
   if (req.method === 'OPTIONS') {
     res.statusCode = 204;
     res.end();
@@ -111,8 +139,8 @@ export default async function handler(req, res) {
   const leagueId = String(queryValue(req, 'leagueId')).trim();
   const season = String(queryValue(req, 'season') || '2026').trim();
   const week = String(queryValue(req, 'week') || '9').trim();
-  const swid = decodeOnce(queryValue(req, 'swid') || headerValue(req, 'x-swid')).trim();
-  const espnS2 = decodeOnce(queryValue(req, 'espn_s2') || headerValue(req, 'x-espn-s2')).trim();
+  const swid = incomingSecret(req, 'swid', 'x-swid');
+  const espnS2 = incomingSecret(req, 'espn_s2', 'x-espn-s2');
   let pathname = '';
   try {
     pathname = new URL(req.url || '/', 'http://localhost').pathname;
@@ -152,14 +180,25 @@ export default async function handler(req, res) {
     res.statusCode = upstream.status;
     res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/json');
     res.setHeader('Cache-Control', 'no-store, max-age=0');
+    if (!text) {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({
+        error: `ESPN returned HTTP ${upstream.status}.`,
+        status: upstream.status
+      }));
+      return;
+    }
     res.end(text);
   } catch (error) {
     const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+    const detail = String(error?.cause?.message || error?.message || '').slice(0, 240);
     res.statusCode = timedOut ? 504 : 502;
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({
       error: timedOut ? 'ESPN request timed out.' : 'Network error reaching ESPN.',
-      reason: timedOut ? 'timeout' : 'network'
+      detail,
+      reason: timedOut ? 'timeout' : 'network',
+      status: timedOut ? 504 : 502
     }));
   }
 }

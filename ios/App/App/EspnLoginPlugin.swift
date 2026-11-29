@@ -213,8 +213,8 @@ final class EspnLoginSheet: UIViewController, WKNavigationDelegate, WKUIDelegate
             }
             webView.evaluateJavaScript(EspnLoginSheet.cookieScript) { value, _ in
                 let js = value as? [String: String] ?? [:]
-                let swid = stored.swid.isEmpty ? EspnLoginSheet.decodedCookie(js["swid"] ?? "") : stored.swid
-                let s2 = stored.s2.isEmpty ? EspnLoginSheet.decodedCookie(js["espnS2"] ?? "") : stored.s2
+                let swid = stored.swid.isEmpty ? EspnLoginSheet.cookieText(js["swid"] ?? "", decodePercent: true) : stored.swid
+                let s2 = stored.s2.isEmpty ? EspnLoginSheet.cookieText(js["espnS2"] ?? "", decodePercent: false) : stored.s2
                 completion(swid, s2)
             }
         }
@@ -222,33 +222,51 @@ final class EspnLoginSheet: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     private static let cookieScript = """
     (function(){
-      function read(name){
+      function read(name, decode){
         var parts=document.cookie?document.cookie.split(';'):[];
         for(var i=0;i<parts.length;i++){
           var part=parts[i].replace(/^\\s+/, '');
           if(part.toLowerCase().indexOf(name.toLowerCase()+'=')===0){
             var raw=part.slice(name.length+1);
+            if(!decode) return raw;
             try { return decodeURIComponent(raw); } catch(e){ return raw; }
           }
         }
         return '';
       }
-      return {swid:read('SWID'), espnS2:read('espn_s2')};
+      return {swid:read('SWID', true), espnS2:read('espn_s2', false)};
     })()
     """
 
-    private static func decodedCookie(_ value: String) -> String {
+    private static func cookieText(_ value: String, decodePercent: Bool) -> String {
         var text = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.contains("%"), let decoded = text.removingPercentEncoding {
+        if decodePercent, text.contains("%"), let decoded = text.removingPercentEncoding {
             text = decoded
         }
         let lower = text.lowercased()
         if lower.hasPrefix("swid=") {
-            text = String(text.dropFirst(5))
+            text = String(text.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.contains("%"), let decoded = text.removingPercentEncoding {
+                text = decoded
+            }
         } else if lower.hasPrefix("espn_s2=") {
-            text = String(text.dropFirst(8))
+            text = String(text.dropFirst(8)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        return text.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+        text = text.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+        if decodePercent {
+            return withSwidBraces(text)
+        }
+        return text
+    }
+
+    private static func withSwidBraces(_ value: String) -> String {
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("{"), text.hasSuffix("}") { return text }
+        let pattern = #"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"#
+        if text.range(of: pattern, options: .regularExpression) != nil {
+            return "{\(text)}"
+        }
+        return text
     }
 
     private static func sessionPair(_ cookies: [HTTPCookie]) -> (swid: String, s2: String) {
@@ -270,7 +288,11 @@ final class EspnLoginSheet: UIViewController, WKNavigationDelegate, WKUIDelegate
                 let bDate = b.expiresDate ?? .distantPast
                 return aDate > bDate
             }
-            return decodedCookie(ranked.first?.value ?? "")
+            let raw = ranked.first?.value ?? ""
+            if name.compare("SWID", options: .caseInsensitive) == .orderedSame {
+                return cookieText(raw, decodePercent: true)
+            }
+            return cookieText(raw, decodePercent: false)
         }
         return (pick("SWID"), pick("espn_s2"))
     }

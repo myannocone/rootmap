@@ -119,8 +119,18 @@ assert(errorSource.includes('Network error reaching ESPN'), 'network failures ar
 assert(errorSource.includes('ESPN request timed out'), 'timeouts are specific');
 assert(!appSource.includes('Could not reach ESPN'), 'the generic ESPN banner is gone');
 assert(upstreamSource.includes("headers['x-fantasy-filter']"), 'upstream requests send x-fantasy-filter');
-assert(upstreamSource.includes('mMatchup') && upstreamSource.includes('mTeam') && upstreamSource.includes('mRoster'), 'league views include matchup, team, and roster');
+assert(upstreamSource.includes('mMatchup') && upstreamSource.includes('mTeam') && upstreamSource.includes('mRoster') && upstreamSource.includes('mSettings'), 'league views include matchup, roster, team, and settings');
 assert(routeSource.includes('espnUpstreamHeaders'), 'API route forwards cookies and the fantasy filter');
+assert(routeSource.includes('capacitor://localhost'), 'CORS allows the Capacitor iOS origin');
+assert(routeSource.includes('http://localhost'), 'CORS allows http://localhost');
+assert(routeSource.includes('Cache-Control'), 'CORS allows the cache header that WKWebView sends');
+assert(routeSource.includes('detail'), 'proxy failures include the underlying error');
+assert(apiSource.includes('CapacitorHttp'), 'native loads use Capacitor HTTP instead of WKWebView cookies');
+assert(apiSource.includes('lm-api-reads.fantasy.espn.com'), 'native requests call the ESPN league API');
+assert(apiSource.includes('directEspnHeaders'), 'native requests send the Cookie header');
+assert(swiftSource.includes('decodePercent: false'), 'native login keeps espn_s2 encoding');
+assert(appSource.includes('Advanced / Manual Cookies'), 'cookie fields sit under Advanced / Manual Cookies');
+assert(!appSource.includes('Private league: SWID and espn_s2'), 'the raw cookie toggle is not the default label');
 assert(viteSource.includes("'^/api/espn/'"), 'dev proxy only forwards /api/espn/ league paths');
 assert(apiSource.includes("from '../../lib/espnUpstream.js'"), 'the browser loads the helper outside the ESPN proxy');
 assert(routeSource.includes('season') && routeSource.includes('2026'), 'API route keeps the season, defaulting to 2026');
@@ -128,8 +138,7 @@ assert(swiftSource.includes('name: "clearSession"'), 'native login can clear sto
 assert(swiftSource.includes('espn_s2') && swiftSource.includes('SWID'), 'native login still reads both cookies');
 assert(appSource.includes('clearEspnSession()'), 'clear data drops the saved ESPN session');
 assert(appSource.includes('clearNativeEspnCookies()'), 'clear data drops native ESPN cookies');
-assert(appSource.includes('Private league: SWID and espn_s2'), 'private cookie section stays available');
-assert(appSource.includes('SWID and espn_s2 are on this device'), 'saved cookies are shown in the private section');
+assert(appSource.includes('SWID and espn_s2 are on this device'), 'saved cookies are shown in the advanced section');
 assert(appSource.includes('isEspnSessionRejected(err)'), 'weekly refresh detects a rejected ESPN session');
 assert(appSource.includes('invalidateEspnSession()'), 'weekly refresh flags the stored ESPN session');
 assert(appSource.includes('setEspnSessionExpired(true)'), 'weekly refresh marks ESPN expired in state');
@@ -139,8 +148,8 @@ assert(appSource.includes("selectConnectTab('espn')"), 'tap opens the ESPN impor
 assert(!/isEspnSessionRejected[\s\S]{0,400}setLeagues\(/.test(appSource), 'auth failure does not rewrite the league board');
 assert(!loginSource.includes('rootmap_leagues'), 'session helper never writes the league board');
 assert(loginSource.includes("export const ESPN_FANTASY_URL = 'https://fantasy.espn.com/'"), 'fantasy.espn.com helper url');
-assert(appSource.includes('ESPN_FANTASY_URL'), 'browser modal links to fantasy.espn.com');
-assert(appSource.includes('Private League Sign-In'), 'browser modal explains private sign-in');
+assert(appSource.includes('ESPN_FANTASY_URL'), 'advanced cookies still link to fantasy.espn.com');
+assert(appSource.includes('Sign in to ESPN'), 'the connect modal leads with Sign in to ESPN');
 assert(appSource.includes("espnSigningIn ? 'Signing in…' : 'Sign in to ESPN'"), 'native modal leads with Sign in to ESPN');
 assert(appSource.includes('openNativeEspnLogin()'), 'native button still opens EspnLoginPlugin');
 assert(appSource.includes('>Load league<') || appSource.includes("espnBusy || 'Load league'"), 'public league load remains');
@@ -172,7 +181,13 @@ const offline = espnTransportError(new TypeError('Failed to fetch'));
 assert(offline.code === 'ESPN_NETWORK' && !/Could not reach ESPN/.test(offline.message), 'network errors are specific');
 
 const pair = espnSessionCookies('SWID=%7BABC%7D', 'espn_s2=secret');
-assert(pair.swid === '{ABC}' && pair.espnS2 === 'secret', 'cookie values are decoded once');
+assert(pair.swid === '{ABC}' && pair.espnS2 === 'secret', 'SWID braces are restored and plain espn_s2 is kept');
+const exact = espnSessionCookies('{11111111-2222-3333-4444-555555555555}', 'abc%2Bdef%2F==');
+assert(exact.swid === '{11111111-2222-3333-4444-555555555555}', 'SWID keeps curly braces');
+assert(exact.espnS2 === 'abc%2Bdef%2F==', 'espn_s2 keeps exact percent-encoding');
+const bare = espnSessionCookies('11111111-2222-3333-4444-555555555555', 'tok%2B');
+assert(bare.swid === '{11111111-2222-3333-4444-555555555555}', 'a bare SWID is wrapped in curly braces');
+assert(bare.espnS2 === 'tok%2B', 'espn_s2 percent sequences are not decoded');
 assert(resolveEspnLeagueCookies({ fallbackSwid: '{FALL}', fallbackS2: 'back' })?.espnS2 === 'back', 'blank fields fall back to the saved pair');
 assert(resolveEspnLeagueCookies({ swid: '{TYPED}', espnS2: 'typed', fallbackSwid: '{FALL}', fallbackS2: 'back' })?.swid === '{TYPED}', 'typed cookies win over the saved pair');
 
@@ -181,7 +196,48 @@ assert(filter.schedule.filterMatchupPeriodIds.value[0] === 12, 'fantasy filter s
 assert(filter.players.filterStatsForCurrentSeasonScoringPeriodId.value[0] === 12, 'fantasy filter scopes scoring period 12');
 const headers = espnUpstreamHeaders({ swid: '{ABC}', espnS2: 'secret-s2', week: 12 });
 assert(headers.Cookie === 'SWID={ABC}; espn_s2=secret-s2;', 'upstream cookie header sends SWID and espn_s2');
+const encodedHeaders = espnUpstreamHeaders({ swid: '{ABC}', espnS2: 'abc%2Bdef', week: 12 });
+assert(encodedHeaders.Cookie === 'SWID={ABC}; espn_s2=abc%2Bdef;', 'espn_s2 encoding is forwarded unchanged');
+assert(ESPN_LEAGUE_VIEWS.slice(0, 4).join(',') === 'mMatchup,mRoster,mTeam,mSettings', 'private league views lead with matchup, roster, team, and settings');
 assert(headers['x-fantasy-filter'] === espnFantasyFilter(12), 'upstream header includes x-fantasy-filter');
 assert(ESPN_LEAGUE_VIEWS.includes('mMatchup') && ESPN_LEAGUE_VIEWS.includes('mTeam') && ESPN_LEAGUE_VIEWS.includes('mRoster'), 'views include mMatchup, mTeam, and mRoster');
+
+const handler = (await import('../api/espn.js')).default;
+function mockRes() {
+  const headers = {};
+  return {
+    headers,
+    statusCode: 0,
+    body: '',
+    setHeader(name, value) { headers[String(name).toLowerCase()] = value; },
+    end(payload) { this.body = payload == null ? '' : String(payload); }
+  };
+}
+const preflight = mockRes();
+await handler({
+  method: 'OPTIONS',
+  headers: { origin: 'capacitor://localhost' },
+  url: '/api/espn'
+}, preflight);
+assert(preflight.statusCode === 204, 'OPTIONS preflight succeeds');
+assert(preflight.headers['access-control-allow-origin'] === 'capacitor://localhost', 'preflight echoes capacitor://localhost');
+assert(/cache-control/i.test(preflight.headers['access-control-allow-headers']), 'preflight allows Cache-Control');
+const localhost = mockRes();
+await handler({
+  method: 'GET',
+  headers: { origin: 'http://localhost' },
+  url: '/api/espn?leagueId=',
+  query: { leagueId: '' }
+}, localhost);
+assert(localhost.headers['access-control-allow-origin'] === 'http://localhost', 'http://localhost is an allowed origin');
+assert(localhost.statusCode === 400, 'a missing league id returns HTTP 400');
+
+const proxied = espnHttpError({
+  status: 502,
+  body: { error: 'Network error reaching ESPN.', detail: 'connect ECONNRESET', reason: 'network' }
+});
+assert(proxied.status === 502, 'proxy network failures keep HTTP 502');
+assert(/ECONNRESET/.test(proxied.message), 'proxy network failures surface the underlying error');
+assert(/HTTP 502/.test(proxied.message), 'proxy network failures name the HTTP status');
 
 console.log('espn session expiry checks passed');
