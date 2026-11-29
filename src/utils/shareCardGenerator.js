@@ -7,7 +7,8 @@ const DESIGN_HEIGHT = 1350;
 const CARD_SCALE = 2;
 const CARD_WIDTH = DESIGN_WIDTH * CARD_SCALE;
 const CARD_HEIGHT = DESIGN_HEIGHT * CARD_SCALE;
-const FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
+const FOOTER_RULE_INSET = 88;
+const FONT = 'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
 
 const EMERALD = '#10B981';
 const CRIMSON = '#F43F5E';
@@ -399,14 +400,19 @@ function drawWordmark(ctx, x, y, size, align = 'left') {
 }
 
 function drawMarkTile(ctx, logo, x, y, size) {
+  const radius = Math.max(14, Math.round(size * 0.22));
   ctx.save();
-  roundRectPath(ctx, x, y, size, size, 22);
+  roundRectPath(ctx, x, y, size, size, radius);
   ctx.clip();
   if (logo) {
-    // logo.png bakes a second "RootMap" wordmark into the bottom band. Crop it off
-    // so the header mark does not repeat that tiny text inside the icon.
-    const cropH = Math.max(1, logo.height * 0.74);
-    ctx.drawImage(logo, 0, 0, logo.width, cropH, x, y, size, size);
+    // Square crop of the route mark. The file's lower band is a second
+    // "RootMap" wordmark; stretching that band into the tile would repeat it.
+    const side = Math.round(Math.min(logo.width, logo.height) * 0.74);
+    const sx = Math.max(0, Math.round((logo.width - side) / 2));
+    const sy = 0;
+    const sw = Math.min(side, logo.width - sx);
+    const sh = Math.min(side, logo.height - sy);
+    ctx.drawImage(logo, sx, sy, sw, sh, x, y, size, size);
   } else {
     const fill = ctx.createLinearGradient(x, y, x, y + size);
     fill.addColorStop(0, '#34D399');
@@ -420,27 +426,56 @@ function drawMarkTile(ctx, logo, x, y, size) {
     ctx.fillText('R', x + size / 2, y + size / 2 + 2);
   }
   ctx.restore();
-  roundRectPath(ctx, x, y, size, size, 22);
+  roundRectPath(ctx, x, y, size, size, radius);
   ctx.lineWidth = 2;
-  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.34)';
   ctx.stroke();
 }
 
-function drawHeaderLockup(ctx, logo, x, y) {
-  const size = 96;
-  drawMarkTile(ctx, logo, x, y, size);
-  drawWordmark(ctx, x + size + 16, y + size / 2, 34, 'left');
-  return size;
+function withTracking(ctx, px, draw) {
+  if (!('letterSpacing' in ctx)) {
+    draw();
+    return;
+  }
+  const previous = ctx.letterSpacing;
+  ctx.letterSpacing = `${px}px`;
+  try {
+    draw();
+  } finally {
+    ctx.letterSpacing = previous;
+  }
 }
 
-function drawBanterTag(ctx, text, color, cx, y, maxWidth) {
-  ctx.font = `800 26px ${FONT}`;
-  const label = ellipsis(ctx, text, Math.max(80, maxWidth - 48));
-  const width = Math.min(maxWidth, Math.ceil(ctx.measureText(label).width) + 44);
-  const height = 52;
+function tabularWidth(ctx, text) {
+  const digit = ctx.measureText('0').width;
+  let width = 0;
+  for (const ch of String(text)) {
+    if (ch >= '0' && ch <= '9') width += digit;
+    else if (ch === '.') width += digit * 0.46;
+    else width += ctx.measureText(ch).width;
+  }
+  return width;
+}
+
+function drawTabular(ctx, text, x, y) {
+  const digit = ctx.measureText('0').width;
+  let cursor = x;
+  for (const ch of String(text)) {
+    const slot = ch >= '0' && ch <= '9' ? digit : ch === '.' ? digit * 0.46 : ctx.measureText(ch).width;
+    const glyph = ctx.measureText(ch).width;
+    ctx.fillText(ch, cursor + (slot - glyph) / 2, y);
+    cursor += slot;
+  }
+  return cursor - x;
+}
+
+function drawBanterTag(ctx, text, color, cx, y, maxWidth, height, fontSize) {
+  ctx.font = `800 ${fontSize}px ${FONT}`;
+  const label = ellipsis(ctx, text, Math.max(80, maxWidth - 56));
+  const width = Math.min(maxWidth, Math.ceil(ctx.measureText(label).width) + 52);
   const x = cx - width / 2;
   roundRectPath(ctx, x, y, width, height, height / 2);
-  ctx.fillStyle = hexAlpha(color, 0.16);
+  ctx.fillStyle = hexAlpha(color, 0.18);
   ctx.fill();
   ctx.lineWidth = 3;
   ctx.strokeStyle = color;
@@ -448,36 +483,69 @@ function drawBanterTag(ctx, text, color, cx, y, maxWidth) {
   ctx.fillStyle = '#F8FAFC';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(label, cx, y + height / 2 + 1);
+  withTracking(ctx, 0.7, () => {
+    ctx.fillText(label, cx, y + height / 2 + 1);
+  });
   return y + height;
 }
 
 function drawHeadshot(ctx, player, headshot, cx, cy, radius, color) {
   ctx.save();
+  ctx.shadowColor = hexAlpha(color, 0.75);
+  ctx.shadowBlur = 26;
   ctx.beginPath();
-  ctx.arc(cx, cy, radius + 10, 0, Math.PI * 2);
+  ctx.arc(cx, cy, radius + 8, 0, Math.PI * 2);
   ctx.strokeStyle = color;
   ctx.lineWidth = 8;
   ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius + 1.5, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(255,255,255,0.78)';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius + 8, Math.PI * 1.14, Math.PI * 1.58);
+  ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
   ctx.beginPath();
   ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.closePath();
   ctx.clip();
   if (headshot) {
-    ctx.fillStyle = '#0F172A';
+    ctx.fillStyle = '#0B1220';
     ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
     drawImageCover(ctx, headshot, cx - radius, cy - radius, radius * 2, radius * 2, !isDefense(player));
   } else {
     const team = teamCode(player);
     const accent = TEAM_ACCENT[team] || { bg: '#1E293B', fg: '#F8FAFC' };
-    ctx.fillStyle = accent.bg;
+    const grad = ctx.createRadialGradient(
+      cx - radius * 0.15,
+      cy - radius * 0.32,
+      radius * 0.1,
+      cx,
+      cy + radius * 0.08,
+      radius * 1.05
+    );
+    grad.addColorStop(0, shadeColor(accent.bg, 46));
+    grad.addColorStop(0.58, accent.bg);
+    grad.addColorStop(1, shadeColor(accent.bg, -42));
+    ctx.fillStyle = grad;
     ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
     const mark = isDefense(player) ? (team || 'DEF') : playerInitials(player?.name);
     ctx.fillStyle = accent.fg;
-    ctx.font = `800 ${Math.round(radius * (mark.length > 2 ? 0.46 : 0.62))}px ${FONT}`;
+    ctx.font = `800 ${Math.round(radius * (mark.length > 2 ? 0.4 : 0.52))}px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(mark, cx, cy + 2);
+    ctx.fillText(mark, cx, cy + radius * 0.02);
   }
+  const vignette = ctx.createRadialGradient(cx, cy, radius * 0.68, cx, cy, radius);
+  vignette.addColorStop(0, 'rgba(0,0,0,0)');
+  vignette.addColorStop(1, 'rgba(0,0,0,0.28)');
+  ctx.fillStyle = vignette;
+  ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
   ctx.restore();
 }
 
@@ -511,38 +579,57 @@ function wrapName(ctx, name, maxWidth) {
   return kept;
 }
 
-function pillParts(view) {
-  if (view.pregame) return [{ text: 'PRE-GAME PROJECTION', color: '#E2E8F0' }];
-  const parts = [];
-  if (view.proj != null && view.delta != null) {
-    parts.push({ text: `PROJ ${formatPoints(view.proj)}`, color: '#E2E8F0' });
+function headerParts(view, cardColor) {
+  if (view.bye) return [{ text: 'BYE', color: '#CBD5E1' }];
+  if (view.pregame) return [{ text: 'PRE-GAME', color: cardColor }];
+  const parts = [{ text: view.final ? 'FINAL' : 'LIVE', color: cardColor }];
+  if (view.delta != null) {
     parts.push({
       text: formatSigned(view.delta),
       color: view.delta > 0 ? EMERALD : view.delta < 0 ? CRIMSON : '#CBD5E1'
     });
-    return parts;
   }
-  if (view.live) return [{ text: 'LIVE', color: EMERALD }];
+  return parts;
+}
+
+function pillParts(view, cardColor) {
+  if (view.bye) return [{ text: 'BYE', color: '#E2E8F0' }];
+  if (view.pregame) {
+    return [
+      { text: 'PROJ', color: cardColor },
+      { text: view.proj != null ? formatPoints(view.proj) : '—', color: '#F8FAFC' }
+    ];
+  }
+  if (view.proj != null && view.delta != null) {
+    return [
+      { text: 'PROJ', color: '#94A3B8' },
+      { text: formatPoints(view.proj), color: '#F8FAFC' },
+      {
+        text: formatSigned(view.delta),
+        color: view.delta > 0 ? EMERALD : view.delta < 0 ? CRIMSON : '#CBD5E1'
+      }
+    ];
+  }
   if (view.final) return [{ text: 'FINAL', color: '#E2E8F0' }];
+  if (view.live) return [{ text: 'LIVE', color: EMERALD }];
   return [{ text: 'LIVE', color: '#E2E8F0' }];
 }
 
-function drawDeltaPill(ctx, view, cx, y) {
-  const parts = pillParts(view);
-  ctx.font = `800 28px ${FONT}`;
-  const gap = 22;
+function drawPartsPill(ctx, parts, cx, y, height, fontSize, borderColor, alignRight) {
+  const gap = Math.max(12, Math.round(fontSize * 0.5));
+  ctx.font = `800 ${fontSize}px ${FONT}`;
   const widths = parts.map((part) => ctx.measureText(part.text).width);
   const textWidth = widths.reduce((sum, width) => sum + width, 0) + gap * Math.max(0, parts.length - 1);
-  const height = 58;
-  const width = textWidth + 48;
-  const x = cx - width / 2;
+  const padX = Math.round(height * 0.42);
+  const width = textWidth + padX * 2;
+  const x = alignRight ? cx - width : cx - width / 2;
   roundRectPath(ctx, x, y, width, height, height / 2);
-  ctx.fillStyle = 'rgba(255,255,255,0.06)';
+  ctx.fillStyle = hexAlpha(borderColor, 0.14);
   ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = borderColor;
   ctx.stroke();
-  let cursor = x + 24;
+  let cursor = x + padX;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   parts.forEach((part, index) => {
@@ -553,102 +640,171 @@ function drawDeltaPill(ctx, view, cx, y) {
   return y + height;
 }
 
-function drawStakes(ctx, exposure, x, y, width) {
-  const { forCount, againstCount, forLeagues, againstLeagues } = exposure;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
-  ctx.font = `800 18px ${FONT}`;
-  ctx.fillStyle = '#94A3B8';
-  ctx.fillText('LEAGUE STAKES', x, y);
-
-  ctx.font = `800 26px ${FONT}`;
-  ctx.fillStyle = EMERALD;
-  ctx.fillText(`FOR  ${forCount}`, x, y + 40);
-  const againstLabel = `AGAINST  ${againstCount}`;
-  ctx.fillStyle = CRIMSON;
-  ctx.textAlign = 'right';
-  ctx.fillText(againstLabel, x + width, y + 40);
-  ctx.textAlign = 'left';
-
-  const barY = y + 58;
-  const barH = 30;
-  const total = forCount + againstCount;
-  const forRatio = total > 0 ? forCount / total : 0.5;
-  roundRectPath(ctx, x, barY, width, barH, barH / 2);
-  ctx.save();
-  ctx.clip();
-  ctx.fillStyle = CRIMSON;
-  ctx.fillRect(x, barY, width, barH);
-  ctx.fillStyle = EMERALD;
-  ctx.fillRect(x, barY, Math.max(total === 0 ? width / 2 : 0, width * forRatio), barH);
-  ctx.restore();
-  roundRectPath(ctx, x, barY, width, barH, barH / 2);
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-  ctx.stroke();
-
-  const tags = [
-    ...forLeagues.map((entry) => ({ name: entry.league, side: 'for' })),
-    ...againstLeagues.map((entry) => ({ name: entry.league, side: 'against' }))
-  ];
-  let tagY = barY + barH + 22;
-  if (!tags.length) return tagY;
-  ctx.font = `800 20px ${FONT}`;
-  const maxTagY = 1188;
+function planChips(ctx, tags, x, width, startY) {
+  const height = 50;
+  const gapX = 12;
+  const rowStep = 64;
+  const maxRows = 2;
+  const fontSize = 23;
+  ctx.font = `800 ${fontSize}px ${FONT}`;
+  const chips = [];
   let cursorX = x;
-  let shown = 0;
-  tags.forEach((tag, index) => {
-    if (tagY > maxTagY) return;
+  let row = 0;
+  let y = startY;
+  let index = 0;
+  const widthFor = (label) => Math.min(width, Math.ceil(ctx.measureText(label).width) + 36);
+
+  while (index < tags.length) {
+    const tag = tags[index];
     const sideLabel = tag.side === 'for' ? 'FOR' : 'AGAINST';
-    const label = ellipsis(ctx, `${tag.name} · ${sideLabel}`, 340);
-    const chipW = Math.min(360, ctx.measureText(label).width + 28);
-    if (cursorX + chipW > x + width) {
-      cursorX = x;
-      tagY += 52;
-      if (tagY > maxTagY) return;
+    const label = ellipsis(ctx, `${tag.name} · ${sideLabel}`, Math.min(460, width - 44));
+    const chipW = widthFor(label);
+    let nextX = cursorX;
+    let nextRow = row;
+    let nextY = y;
+    if (cursorX > x && cursorX + chipW > x + width) {
+      nextRow = row + 1;
+      nextX = x;
+      nextY = y + rowStep;
     }
-    const remaining = tags.length - index;
-    if (cursorX === x && tagY + 52 > maxTagY && remaining > 1) {
-      const more = `+${remaining}`;
-      const moreW = ctx.measureText(more).width + 28;
-      roundRectPath(ctx, cursorX, tagY, moreW, 40, 20);
-      ctx.fillStyle = 'rgba(148,163,184,0.16)';
-      ctx.fill();
-      ctx.fillStyle = '#E2E8F0';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(more, cursorX + moreW / 2, tagY + 21);
-      tagY = maxTagY + 1;
-      return;
+    if (nextRow >= maxRows) break;
+    chips.push({ x: nextX, y: nextY, w: chipW, h: height, label, side: tag.side, row: nextRow });
+    cursorX = nextX + chipW + gapX;
+    row = nextRow;
+    y = nextY;
+    index += 1;
+  }
+
+  if (index < tags.length) {
+    const placeMore = (label, atX, atY) => {
+      const moreW = Math.min(width, Math.ceil(ctx.measureText(label).width) + 32);
+      chips.push({ x: atX, y: atY, w: moreW, h: height, label, side: 'more', row });
+    };
+    const leftover = tags.length - index;
+    const moreLabel = `+${leftover}`;
+    if (chips.length && cursorX + Math.ceil(ctx.measureText(moreLabel).width) + 32 <= x + width) {
+      placeMore(moreLabel, cursorX, y);
+    } else if (chips.length) {
+      const last = chips.pop();
+      placeMore(`+${leftover + 1}`, last.x, last.y);
+    } else {
+      placeMore(`+${tags.length}`, x, startY);
     }
-    const color = tag.side === 'for' ? EMERALD : CRIMSON;
-    roundRectPath(ctx, cursorX, tagY, chipW, 40, 20);
-    ctx.fillStyle = hexAlpha(color, 0.14);
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = hexAlpha(color, 0.7);
-    ctx.stroke();
-    ctx.fillStyle = '#F8FAFC';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, cursorX + chipW / 2, tagY + 21);
-    cursorX += chipW + 12;
-    shown += 1;
-  });
-  return shown ? tagY + 40 : barY + barH;
+  }
+
+  const rows = chips.reduce((max, chip) => Math.max(max, chip.row + 1), 0);
+  return { chips, rows };
 }
 
-function drawSlab(ctx, box, color) {
-  const { x, y, w, h, r } = box;
+function stakesGeometry(tray, chipRows) {
+  const padX = 28;
+  const padY = 24;
+  const x = tray.x + padX;
+  const width = tray.w - padX * 2;
+  const eyebrowBaseline = tray.y + padY + 16;
+  const countBaseline = eyebrowBaseline + 52;
+  const barH = 54;
+  const barY = countBaseline + 18;
+  const chipY = barY + barH + (chipRows > 0 ? 18 : 0);
+  const chipBlock = chipRows > 0 ? chipRows * 50 + Math.max(0, chipRows - 1) * 14 : 0;
+  const bottom = (chipRows > 0 ? chipY + chipBlock : barY + barH) + padY;
+  return { x, width, eyebrowBaseline, countBaseline, barY, barH, chipY, bottom };
+}
+
+function drawStakes(ctx, exposure, geo, chips) {
+  const { forCount, againstCount } = exposure;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = '#94A3B8';
+  withTracking(ctx, 2.6, () => {
+    ctx.font = `800 18px ${FONT}`;
+    ctx.fillText('LEAGUE STAKES', geo.x, geo.eyebrowBaseline);
+  });
+
+  const drawCount = (label, count, anchor, align) => {
+    ctx.font = `800 30px ${FONT}`;
+    const labelW = ctx.measureText(label).width;
+    ctx.font = `900 42px ${FONT}`;
+    const num = String(count);
+    const numW = tabularWidth(ctx, num);
+    const gap = 12;
+    const start = align === 'right' ? anchor - (labelW + gap + numW) : anchor;
+    ctx.textAlign = 'left';
+    ctx.font = `800 30px ${FONT}`;
+    ctx.fillText(label, start, geo.countBaseline);
+    ctx.font = `900 42px ${FONT}`;
+    drawTabular(ctx, num, start + labelW + gap, geo.countBaseline);
+  };
+  ctx.fillStyle = EMERALD;
+  drawCount('FOR', forCount, geo.x, 'left');
+  ctx.fillStyle = CRIMSON;
+  drawCount('AGAINST', againstCount, geo.x + geo.width, 'right');
+
+  const { barY, barH } = geo;
+  const total = forCount + againstCount;
+  const forW = total > 0 ? geo.width * (forCount / total) : geo.width / 2;
   ctx.save();
-  ctx.shadowColor = hexAlpha(color, 0.55);
-  ctx.shadowBlur = 42;
-  ctx.shadowOffsetY = 8;
+  roundRectPath(ctx, geo.x, barY, geo.width, barH, barH / 2);
+  ctx.clip();
+  ctx.fillStyle = CRIMSON;
+  ctx.fillRect(geo.x, barY, geo.width, barH);
+  ctx.fillStyle = EMERALD;
+  ctx.fillRect(geo.x, barY, forW, barH);
+  if (forW > 8 && forW < geo.width - 8) {
+    ctx.fillStyle = 'rgba(5, 8, 16, 0.55)';
+    ctx.fillRect(geo.x + forW - 2, barY, 4, barH);
+  }
+  const gloss = ctx.createLinearGradient(0, barY, 0, barY + barH);
+  gloss.addColorStop(0, 'rgba(255,255,255,0.32)');
+  gloss.addColorStop(0.42, 'rgba(255,255,255,0.06)');
+  gloss.addColorStop(1, 'rgba(0,0,0,0.16)');
+  ctx.fillStyle = gloss;
+  ctx.fillRect(geo.x, barY, geo.width, barH);
+  ctx.restore();
+  roundRectPath(ctx, geo.x, barY, geo.width, barH, barH / 2);
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+  ctx.stroke();
+
+  ctx.font = `800 23px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  chips.forEach((chip) => {
+    const color = chip.side === 'for' ? EMERALD : chip.side === 'against' ? CRIMSON : '#94A3B8';
+    roundRectPath(ctx, chip.x, chip.y, chip.w, chip.h, chip.h / 2);
+    ctx.fillStyle = chip.side === 'more' ? 'rgba(148,163,184,0.16)' : hexAlpha(color, 0.16);
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = chip.side === 'more' ? 'rgba(203,213,225,0.45)' : hexAlpha(color, 0.78);
+    ctx.stroke();
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillText(chip.label, chip.x + chip.w / 2, chip.y + chip.h / 2 + 1);
+  });
+}
+
+function drawTray(ctx, tray) {
+  ctx.save();
+  roundRectPath(ctx, tray.x, tray.y, tray.w, tray.h, 30);
+  const fill = ctx.createLinearGradient(0, tray.y, 0, tray.y + tray.h);
+  fill.addColorStop(0, 'rgba(255,255,255,0.06)');
+  fill.addColorStop(1, 'rgba(255,255,255,0.028)');
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawSlab(ctx, box, color, spotlight) {
+  const { x, y, w, h, r } = box;
+  const { cx, cy, radius } = spotlight;
+  ctx.save();
+  ctx.shadowColor = hexAlpha(color, 0.48);
+  ctx.shadowBlur = 52;
+  ctx.shadowOffsetY = 14;
   roundRectPath(ctx, x, y, w, h, r);
   const bg = ctx.createLinearGradient(0, y, 0, y + h);
-  bg.addColorStop(0, '#070B14');
-  bg.addColorStop(0.52, '#0D1526');
-  bg.addColorStop(1, '#080D18');
+  bg.addColorStop(0, '#0C1424');
+  bg.addColorStop(0.48, '#080E1A');
+  bg.addColorStop(1, '#05080F');
   ctx.fillStyle = bg;
   ctx.fill();
   ctx.restore();
@@ -656,60 +812,223 @@ function drawSlab(ctx, box, color) {
   ctx.save();
   roundRectPath(ctx, x, y, w, h, r);
   ctx.clip();
-  const wash = ctx.createRadialGradient(x + w * 0.5, y + 40, 20, x + w * 0.5, y + 180, w * 0.72);
-  wash.addColorStop(0, hexAlpha(color, 0.2));
-  wash.addColorStop(1, hexAlpha(color, 0));
-  ctx.fillStyle = wash;
-  ctx.fillRect(x, y, w, h * 0.55);
-  const foil = ctx.createLinearGradient(x, y, x + w, y + h * 0.85);
-  foil.addColorStop(0, 'rgba(255,255,255,0.13)');
-  foil.addColorStop(0.16, 'rgba(255,255,255,0.02)');
-  foil.addColorStop(0.38, 'rgba(255,255,255,0.08)');
-  foil.addColorStop(0.52, 'rgba(255,255,255,0)');
-  foil.addColorStop(1, 'rgba(255,255,255,0.035)');
+  const reach = Math.max(w * 0.78, radius * 3.5);
+  const spot = ctx.createRadialGradient(cx, cy, radius * 0.2, cx, cy, reach);
+  spot.addColorStop(0, hexAlpha(color, 0.5));
+  spot.addColorStop(0.32, hexAlpha(color, 0.22));
+  spot.addColorStop(0.68, hexAlpha(color, 0.07));
+  spot.addColorStop(1, hexAlpha(color, 0));
+  ctx.fillStyle = spot;
+  ctx.fillRect(x, y, w, h);
+
+  const vig = ctx.createRadialGradient(cx, cy, radius * 1.1, x + w / 2, y + h * 0.48, Math.max(w, h) * 0.72);
+  vig.addColorStop(0, 'rgba(0,0,0,0)');
+  vig.addColorStop(1, 'rgba(0,0,0,0.4)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(x, y, w, h);
+
+  const foil = ctx.createLinearGradient(x, y, x + w, y + h * 0.92);
+  foil.addColorStop(0, 'rgba(255,255,255,0.14)');
+  foil.addColorStop(0.14, 'rgba(255,255,255,0.03)');
+  foil.addColorStop(0.3, 'rgba(255,255,255,0.08)');
+  foil.addColorStop(0.46, 'rgba(255,255,255,0)');
+  foil.addColorStop(0.66, 'rgba(255,255,255,0.05)');
+  foil.addColorStop(0.82, 'rgba(255,255,255,0)');
+  foil.addColorStop(1, 'rgba(255,255,255,0.04)');
   ctx.fillStyle = foil;
   ctx.fillRect(x, y, w, h);
-  ctx.restore();
 
   ctx.save();
-  roundRectPath(ctx, x + 3, y + 3, w - 6, h - 6, Math.max(8, r - 3));
-  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-  ctx.lineWidth = 2;
-  ctx.stroke();
+  ctx.translate(x + w * 0.08, y + h * 0.02);
+  ctx.rotate(-0.62);
+  const streak = ctx.createLinearGradient(0, 0, 0, 90);
+  streak.addColorStop(0, 'rgba(255,255,255,0)');
+  streak.addColorStop(0.5, 'rgba(255,255,255,0.07)');
+  streak.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = streak;
+  ctx.fillRect(0, 0, w * 1.35, 90);
   ctx.restore();
 
-  ctx.save();
-  const inset = 10;
-  roundRectPath(ctx, x + inset, y + inset, w - inset * 2, h - inset * 2, Math.max(8, r - inset));
+  const gloss = ctx.createLinearGradient(x, y, x, y + h * 0.2);
+  gloss.addColorStop(0, 'rgba(255,255,255,0.1)');
+  gloss.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = gloss;
+  ctx.fillRect(x, y, w, h * 0.2);
+
+  const lip = ctx.createLinearGradient(x, y, x, y + 42);
+  lip.addColorStop(0, 'rgba(0,0,0,0.28)');
+  lip.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = lip;
+  ctx.fillRect(x, y, w, 42);
+  ctx.restore();
+
+  const strokeInset = (inset, lineWidth, stroke) => {
+    ctx.save();
+    roundRectPath(ctx, x + inset, y + inset, w - inset * 2, h - inset * 2, Math.max(8, r - inset));
+    ctx.lineWidth = lineWidth;
+    ctx.strokeStyle = stroke;
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  strokeInset(1.5, 2, 'rgba(255,255,255,0.4)');
   const metal = ctx.createLinearGradient(x, y, x + w, y + h);
-  metal.addColorStop(0, 'rgba(255,255,255,0.92)');
-  metal.addColorStop(0.18, color);
-  metal.addColorStop(0.5, shadeColor(color, -70));
-  metal.addColorStop(0.82, color);
-  metal.addColorStop(1, 'rgba(255,255,255,0.55)');
-  ctx.strokeStyle = metal;
-  ctx.lineWidth = 12;
-  ctx.stroke();
-  ctx.restore();
-
-  ctx.save();
-  const lip = 22;
-  roundRectPath(ctx, x + lip, y + lip, w - lip * 2, h - lip * 2, Math.max(8, r - lip));
-  ctx.strokeStyle = 'rgba(0,0,0,0.55)';
-  ctx.lineWidth = 5;
-  ctx.stroke();
-  ctx.restore();
+  metal.addColorStop(0, 'rgba(255,255,255,0.95)');
+  metal.addColorStop(0.16, shadeColor(color, 36));
+  metal.addColorStop(0.36, color);
+  metal.addColorStop(0.54, shadeColor(color, -78));
+  metal.addColorStop(0.74, color);
+  metal.addColorStop(0.9, shadeColor(color, 18));
+  metal.addColorStop(1, 'rgba(255,255,255,0.6)');
+  strokeInset(12, 14, metal);
+  strokeInset(25, 7, 'rgba(0,0,0,0.72)');
+  strokeInset(33, 2, 'rgba(255,255,255,0.28)');
+  strokeInset(39, 2, hexAlpha(color, 0.7));
 }
 
-function drawFooter(ctx, box) {
-  const y = box.y + box.h - 86;
+function drawFooter(ctx, box, color) {
+  const lineY = box.y + box.h - FOOTER_RULE_INSET;
   ctx.beginPath();
-  ctx.moveTo(box.x + 52, y);
-  ctx.lineTo(box.x + box.w - 52, y);
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+  ctx.moveTo(box.x + 84, lineY);
+  ctx.lineTo(box.x + box.w - 84, lineY);
+  ctx.strokeStyle = hexAlpha(color, 0.45);
   ctx.lineWidth = 2;
   ctx.stroke();
-  drawWordmark(ctx, box.x + box.w / 2, y + 44, 34, 'center');
+  drawWordmark(ctx, box.x + box.w / 2, lineY + 36, 32, 'center');
+}
+
+function placeHero(metrics, top, lines, nameLineH, hasMeta, hasBanter) {
+  const r = metrics.portraitR;
+  const ring = metrics.ring;
+  const cy = top + r + ring;
+  const nameStart = top + (r + ring) * 2 + metrics.gapPortrait + Math.round(metrics.nameFont * 0.78);
+  const nameBaselines = lines.map((_, index) => nameStart + index * nameLineH);
+  let y = nameBaselines[nameBaselines.length - 1];
+  let metaBaseline = null;
+  if (hasMeta) {
+    metaBaseline = y + metrics.gapMeta + metrics.metaFont;
+    y = metaBaseline;
+  }
+  const scoreBaseline = y + metrics.gapScore + Math.round(metrics.scoreFont * 0.8);
+  const pillY = scoreBaseline + metrics.gapPill;
+  const banterY = hasBanter ? pillY + metrics.pillH + metrics.gapBanter : null;
+  const bottom = banterY != null ? banterY + metrics.banterH : pillY + metrics.pillH;
+  return { cy, r, nameBaselines, metaBaseline, scoreBaseline, pillY, banterY, bottom };
+}
+
+function layoutHero(ctx, { heroTop, heroLimit, name, nameMaxWidth, hasMeta, hasBanter }) {
+  let metrics = {
+    portraitR: 196,
+    ring: 16,
+    nameFont: 68,
+    metaFont: 28,
+    scoreFont: 152,
+    pillH: 64,
+    pillFont: 30,
+    banterH: 60,
+    banterFont: 28,
+    gapPortrait: 26,
+    gapMeta: 12,
+    gapScore: 18,
+    gapPill: 22,
+    gapBanter: 16
+  };
+
+  const measure = (next) => {
+    const nameLineH = next.nameFont + 8;
+    ctx.font = `800 ${next.nameFont}px ${FONT}`;
+    const lines = wrapName(ctx, name, nameMaxWidth);
+    return { lines, nameLineH };
+  };
+
+  let measured = measure(metrics);
+  let placed = placeHero(metrics, heroTop, measured.lines, measured.nameLineH, hasMeta, hasBanter);
+  let guard = 0;
+  while (placed.bottom > heroLimit && guard < 48) {
+    guard += 1;
+    metrics = {
+      ...metrics,
+      portraitR: Math.max(118, metrics.portraitR - 5),
+      scoreFont: Math.max(108, metrics.scoreFont - 3),
+      nameFont: metrics.portraitR < 150 ? Math.max(52, metrics.nameFont - 1) : metrics.nameFont,
+      pillH: Math.max(52, metrics.pillH - 1),
+      pillFont: Math.max(24, metrics.pillFont - 1),
+      banterH: Math.max(48, metrics.banterH - 1),
+      banterFont: Math.max(22, metrics.banterFont - 1),
+      gapPortrait: Math.max(14, metrics.gapPortrait - 1),
+      gapScore: Math.max(10, metrics.gapScore - 1),
+      gapPill: Math.max(12, metrics.gapPill - 1),
+      gapBanter: Math.max(10, metrics.gapBanter - 1)
+    };
+    measured = measure(metrics);
+    placed = placeHero(metrics, heroTop, measured.lines, measured.nameLineH, hasMeta, hasBanter);
+  }
+
+  guard = 0;
+  while (heroLimit - placed.bottom > 52 && metrics.portraitR < 220 && guard < 28) {
+    guard += 1;
+    const next = {
+      ...metrics,
+      portraitR: metrics.portraitR + 4,
+      scoreFont: Math.min(170, metrics.scoreFont + 2)
+    };
+    const trialMeasured = measure(next);
+    const trial = placeHero(next, heroTop, trialMeasured.lines, trialMeasured.nameLineH, hasMeta, hasBanter);
+    if (trial.bottom > heroLimit - 22) break;
+    metrics = next;
+    measured = trialMeasured;
+    placed = trial;
+  }
+
+  const slack = Math.max(0, heroLimit - placed.bottom);
+  const budget = Math.min(slack, 96);
+  const shift = Math.round(budget * 0.4);
+  metrics = { ...metrics, gapPortrait: metrics.gapPortrait + Math.round(budget * 0.34) };
+  placed = placeHero(metrics, heroTop + shift, measured.lines, measured.nameLineH, hasMeta, hasBanter);
+  return { metrics, lines: measured.lines, nameLineH: measured.nameLineH, ...placed };
+}
+
+function drawBackdrop(ctx, color, spotlight) {
+  ctx.fillStyle = '#05070D';
+  ctx.fillRect(0, 0, DESIGN_WIDTH, DESIGN_HEIGHT);
+  const glow = ctx.createRadialGradient(
+    spotlight.cx,
+    spotlight.cy,
+    30,
+    spotlight.cx,
+    spotlight.cy,
+    DESIGN_WIDTH * 0.9
+  );
+  glow.addColorStop(0, hexAlpha(color, 0.2));
+  glow.addColorStop(1, hexAlpha(color, 0));
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, DESIGN_WIDTH, DESIGN_HEIGHT);
+}
+
+function drawScoreBlock(ctx, score, caption, cx, baseline, scoreFont, color) {
+  ctx.font = `900 ${scoreFont}px ${FONT}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  const numeric = score !== '—';
+  const scoreW = numeric ? tabularWidth(ctx, score) : ctx.measureText(score).width;
+  const captionSize = Math.max(22, Math.round(scoreFont * 0.22));
+  ctx.font = `800 ${captionSize}px ${FONT}`;
+  const captionW = ctx.measureText(caption).width;
+  const gap = 14;
+  const left = Math.round(cx - (scoreW + gap + captionW) / 2);
+  ctx.font = `900 ${scoreFont}px ${FONT}`;
+  ctx.fillStyle = '#F8FAFC';
+  ctx.save();
+  ctx.shadowColor = hexAlpha(color, 0.4);
+  ctx.shadowBlur = 18;
+  if (numeric) drawTabular(ctx, score, left, baseline);
+  else ctx.fillText(score, left, baseline);
+  ctx.restore();
+  ctx.font = `800 ${captionSize}px ${FONT}`;
+  ctx.fillStyle = '#94A3B8';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(caption, left + scoreW + gap, baseline - Math.round(scoreFont * 0.56));
 }
 
 function paintCard(player, assets) {
@@ -719,59 +1038,99 @@ function paintCard(player, assets) {
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
   ctx.scale(CARD_SCALE, CARD_SCALE);
 
   const line = buildPlayerBragLine(player);
   const exposure = exposureOf(player);
   const view = scoreView(player);
-  const box = { x: 36, y: 36, w: 1008, h: 1278, r: 56 };
-  drawSlab(ctx, box, line.color);
-
-  const logoX = box.x + 40;
-  const logoY = box.y + 36;
-  const logoSize = drawHeaderLockup(ctx, assets.logo, logoX, logoY);
-
-  const avatarR = 156;
+  const box = { x: 16, y: 16, w: DESIGN_WIDTH - 32, h: DESIGN_HEIGHT - 32, r: 46 };
   const cx = DESIGN_WIDTH / 2;
-  const cy = logoY + logoSize + 22 + avatarR;
-  drawHeadshot(ctx, player, assets.headshot, cx, cy, avatarR, line.color);
+  const logoSize = 100;
+  const headerTop = box.y + 50;
+  const headerBottom = headerTop + logoSize;
+  const footerLine = box.y + box.h - FOOTER_RULE_INSET;
 
-  let y = cy + avatarR + 64;
-  ctx.font = `800 60px ${FONT}`;
-  const nameLines = wrapName(ctx, player?.name || 'Player', box.w - 140);
-  y = drawCenteredLines(ctx, nameLines, cx, y, 68, '#F8FAFC');
+  const tray = { x: box.x + 48, y: 0, w: box.w - 96, h: 0 };
+  const tags = [
+    ...exposure.forLeagues.map((entry) => ({ name: entry.league, side: 'for' })),
+    ...exposure.againstLeagues.map((entry) => ({ name: entry.league, side: 'against' }))
+  ];
+  const chipProbe = planChips(ctx, tags, 0, tray.w - 56, 0);
+  const probe = stakesGeometry({ x: 0, y: 0, w: tray.w, h: 0 }, chipProbe.rows);
+  tray.h = probe.bottom;
+  tray.y = footerLine - tray.h;
+  const geo = stakesGeometry(tray, chipProbe.rows);
+  const chips = planChips(ctx, tags, geo.x, geo.width, geo.chipY).chips;
 
   const subline = playerPosTeamLabel(player) || teamCode(player) || '';
+  const hero = layoutHero(ctx, {
+    heroTop: headerBottom + 16,
+    heroLimit: tray.y - 18,
+    name: player?.name || 'Player',
+    nameMaxWidth: box.w - 168,
+    hasMeta: Boolean(subline),
+    hasBanter: Boolean(line.tag)
+  });
+
+  const spotlight = { cx, cy: hero.cy, radius: hero.r };
+  drawBackdrop(ctx, line.color, spotlight);
+  drawSlab(ctx, box, line.color, spotlight);
+
+  const logoX = box.x + 52;
+  drawMarkTile(ctx, assets.logo, logoX, headerTop, logoSize);
+  drawWordmark(ctx, logoX + logoSize + 16, headerTop + logoSize / 2, 36, 'left');
+  const statusHeight = 52;
+  drawPartsPill(
+    ctx,
+    headerParts(view, line.color),
+    box.x + box.w - 52,
+    headerTop + logoSize / 2 - statusHeight / 2,
+    statusHeight,
+    24,
+    line.color,
+    true
+  );
+
+  drawHeadshot(ctx, player, assets.headshot, cx, hero.cy, hero.r, line.color);
+
+  ctx.font = `800 ${hero.metrics.nameFont}px ${FONT}`;
+  drawCenteredLines(ctx, hero.lines, cx, hero.nameBaselines[0], hero.nameLineH, '#F8FAFC');
   if (subline) {
-    ctx.font = `700 28px ${FONT}`;
-    y = drawCenteredLines(ctx, [subline], cx, y + 8, 36, '#94A3B8');
+    ctx.font = `700 ${hero.metrics.metaFont}px ${FONT}`;
+    drawCenteredLines(ctx, [subline], cx, hero.metaBaseline, hero.metrics.metaFont + 8, '#94A3B8');
   }
 
   const score = view.pregame && view.proj == null ? '—' : formatPoints(view.shown);
   const caption = view.pregame ? 'PROJ' : 'PTS';
-  ctx.font = `900 108px ${FONT}`;
-  const scoreW = ctx.measureText(score).width;
-  ctx.font = `800 28px ${FONT}`;
-  const captionW = ctx.measureText(caption).width;
-  const groupW = scoreW + 16 + captionW;
-  const scoreX = cx - groupW / 2;
-  const scoreY = y + 108;
-  ctx.font = `900 108px ${FONT}`;
-  ctx.fillStyle = '#F8FAFC';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
-  ctx.fillText(score, scoreX, scoreY);
-  ctx.font = `800 28px ${FONT}`;
-  ctx.fillStyle = '#94A3B8';
-  ctx.fillText(caption, scoreX + scoreW + 16, scoreY - 14);
+  drawScoreBlock(ctx, score, caption, cx, hero.scoreBaseline, hero.metrics.scoreFont, line.color);
+  drawPartsPill(
+    ctx,
+    pillParts(view, line.color),
+    cx,
+    hero.pillY,
+    hero.metrics.pillH,
+    hero.metrics.pillFont,
+    line.color,
+    false
+  );
+  if (line.tag && hero.banterY != null) {
+    drawBanterTag(
+      ctx,
+      line.tag,
+      line.color,
+      cx,
+      hero.banterY,
+      box.w - 128,
+      hero.metrics.banterH,
+      hero.metrics.banterFont
+    );
+  }
 
-  const pillBottom = drawDeltaPill(ctx, view, cx, scoreY + 28);
-  // Sit the banter tag under the score and projection pill, above the stakes bar.
-  const tagBottom = line.tag
-    ? drawBanterTag(ctx, line.tag, line.color, cx, pillBottom + 18, box.w - 120)
-    : pillBottom;
-  drawStakes(ctx, exposure, box.x + 56, tagBottom + (line.tag ? 32 : 54), box.w - 112);
-  drawFooter(ctx, box);
+  drawTray(ctx, tray);
+  drawStakes(ctx, exposure, geo, chips);
+  drawFooter(ctx, box, line.color);
   return canvas;
 }
 
