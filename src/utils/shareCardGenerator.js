@@ -918,7 +918,7 @@ function drawSlab(ctx, box, color, spotlight, mode) {
     ctx.restore();
   };
 
-  strokeInset(1.5, 2, mode === 'enemy' ? 'rgba(127, 29, 29, 0.9)' : 'rgba(255,255,255,0.4)');
+  strokeInset(1.5, 2, mode === 'enemy' ? 'rgba(127, 29, 29, 0.9)' : mode === 'cold' ? 'rgba(224, 242, 254, 0.72)' : 'rgba(255,255,255,0.4)');
   const frame = palette.frame || color;
   const metal = ctx.createLinearGradient(x, y, x + w, y + h);
   if (mode === 'enemy') {
@@ -928,6 +928,15 @@ function drawSlab(ctx, box, color, spotlight, mode) {
     metal.addColorStop(0.62, '#1A0508');
     metal.addColorStop(0.8, '#3F0A12');
     metal.addColorStop(1, '#0C0406');
+  } else if (mode === 'cold') {
+    metal.addColorStop(0, '#F8FAFC');
+    metal.addColorStop(0.14, '#E0F2FE');
+    metal.addColorStop(0.3, '#94A3B8');
+    metal.addColorStop(0.46, '#38BDF8');
+    metal.addColorStop(0.62, '#F1F5F9');
+    metal.addColorStop(0.78, '#0369A1');
+    metal.addColorStop(0.9, '#E2E8F0');
+    metal.addColorStop(1, 'rgba(224, 242, 254, 0.9)');
   } else {
     metal.addColorStop(0, 'rgba(255,255,255,0.95)');
     metal.addColorStop(0.16, shadeColor(frame, 36));
@@ -937,9 +946,9 @@ function drawSlab(ctx, box, color, spotlight, mode) {
     metal.addColorStop(0.9, shadeColor(frame, 18));
     metal.addColorStop(1, 'rgba(255,255,255,0.6)');
   }
-  strokeInset(12, mode === 'enemy' ? 18 : 14, metal);
-  strokeInset(25, 7, 'rgba(0,0,0,0.72)');
-  strokeInset(33, 2, mode === 'enemy' ? 'rgba(127,29,29,0.55)' : 'rgba(255,255,255,0.28)');
+  strokeInset(12, mode === 'enemy' ? 18 : mode === 'cold' ? 16 : 14, metal);
+  strokeInset(25, 7, mode === 'cold' ? 'rgba(8, 47, 73, 0.72)' : 'rgba(0,0,0,0.72)');
+  strokeInset(33, 2, mode === 'enemy' ? 'rgba(127,29,29,0.55)' : mode === 'cold' ? 'rgba(224,242,254,0.7)' : 'rgba(255,255,255,0.28)');
   strokeInset(39, 2, hexAlpha(mode === 'enemy' ? '#9F1239' : frame, 0.75));
   if (mode === 'enemy') drawThornFrame(ctx, box);
 }
@@ -974,7 +983,7 @@ function placeHero(metrics, top, lines, nameLineH, hasMeta, hasBanter) {
   return { cy, r, nameBaselines, metaBaseline, scoreBaseline, pillY, banterY, bottom };
 }
 
-function layoutHero(ctx, { heroTop, heroLimit, name, nameMaxWidth, hasMeta, hasBanter, banterH, banterFont, showPill = true }) {
+function layoutHero(ctx, { heroTop, heroLimit, name, nameMaxWidth, hasMeta, hasBanter, banterH, banterFont, gapBanter, showPill = true }) {
   let metrics = {
     portraitR: 188,
     ring: 16,
@@ -989,7 +998,7 @@ function layoutHero(ctx, { heroTop, heroLimit, name, nameMaxWidth, hasMeta, hasB
     gapMeta: 12,
     gapScore: 18,
     gapPill: 22,
-    gapBanter: 16
+    gapBanter: gapBanter || 16
   };
 
   const measure = (next) => {
@@ -1108,133 +1117,490 @@ function drawHoloSheen(ctx, box) {
   ctx.save();
   roundRectPath(ctx, box.x, box.y, box.w, box.h, box.r);
   ctx.clip();
-  const foil = ctx.createLinearGradient(box.x, box.y, box.x + box.w, box.y + box.h * 0.72);
-  foil.addColorStop(0, 'rgba(255, 90, 190, 0.38)');
-  foil.addColorStop(0.18, 'rgba(80, 190, 255, 0.3)');
-  foil.addColorStop(0.38, 'rgba(255, 214, 80, 0.34)');
-  foil.addColorStop(0.58, 'rgba(70, 255, 190, 0.22)');
-  foil.addColorStop(0.78, 'rgba(150, 90, 255, 0.16)');
-  foil.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = foil;
-  ctx.fillRect(box.x, box.y, box.w, box.h * 0.72);
-  ctx.translate(box.x + box.w * 0.05, box.y - 20);
-  ctx.rotate(-0.55);
-  const streak = ctx.createLinearGradient(0, 0, 0, 160);
-  streak.addColorStop(0, 'rgba(255,255,255,0)');
-  streak.addColorStop(0.5, 'rgba(255,255,255,0.16)');
-  streak.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = streak;
-  ctx.fillRect(0, 0, box.w * 1.4, 150);
+  ctx.translate(box.x + box.w * 0.05, box.y + box.h * 0.22);
+  ctx.rotate(-0.72);
+  const band = ctx.createLinearGradient(0, 0, 0, 210);
+  band.addColorStop(0, 'rgba(255,255,255,0)');
+  band.addColorStop(0.32, 'rgba(255, 214, 140, 0.08)');
+  band.addColorStop(0.46, 'rgba(255, 244, 214, 0.34)');
+  band.addColorStop(0.5, 'rgba(255, 252, 245, 0.62)');
+  band.addColorStop(0.56, 'rgba(255, 176, 64, 0.22)');
+  band.addColorStop(0.68, 'rgba(94, 234, 212, 0.1)');
+  band.addColorStop(0.82, 'rgba(167, 139, 250, 0.06)');
+  band.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = band;
+  ctx.fillRect(-80, -40, box.w * 1.9, 210);
+  const hair = ctx.createLinearGradient(0, 0, 0, 26);
+  hair.addColorStop(0, 'rgba(255,255,255,0)');
+  hair.addColorStop(0.5, 'rgba(255,255,255,0.28)');
+  hair.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = hair;
+  ctx.fillRect(-40, 92, box.w * 1.75, 26);
   ctx.restore();
 }
 
-function drawEmbers(ctx, box, rand) {
-  for (let i = 0; i < 56; i += 1) {
-    const x = box.x + 24 + rand() * (box.w - 48);
-    const y = box.y + box.h * (0.18 + rand() * 0.7);
-    const radius = 0.7 + rand() * 2.1;
-    ctx.fillStyle = `rgba(255, ${120 + Math.floor(rand() * 110)}, ${30 + Math.floor(rand() * 40)}, ${0.28 + rand() * 0.55})`;
+function drawIceSheen(ctx, box) {
+  ctx.save();
+  roundRectPath(ctx, box.x, box.y, box.w, box.h, box.r);
+  ctx.clip();
+  ctx.translate(box.x + box.w * 0.02, box.y - 24);
+  ctx.rotate(-0.66);
+  const band = ctx.createLinearGradient(0, 0, 0, 118);
+  band.addColorStop(0, 'rgba(255,255,255,0)');
+  band.addColorStop(0.38, 'rgba(224, 242, 254, 0.06)');
+  band.addColorStop(0.5, 'rgba(255, 255, 255, 0.5)');
+  band.addColorStop(0.6, 'rgba(125, 211, 252, 0.16)');
+  band.addColorStop(0.78, 'rgba(224, 242, 254, 0)');
+  band.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = band;
+  ctx.fillRect(-24, 10, box.w * 1.65, 118);
+  ctx.restore();
+}
+
+function drawEmbers(ctx, box, rand, holes) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(box.x, box.y, box.w, box.h);
+  (holes || []).forEach((hole) => {
+    if (hole.circle) {
+      ctx.moveTo(hole.cx + hole.r, hole.cy);
+      ctx.arc(hole.cx, hole.cy, hole.r, 0, Math.PI * 2, true);
+    } else {
+      ctx.rect(hole.x, hole.y, hole.w, hole.h);
+    }
+  });
+  ctx.clip('evenodd');
+  for (let i = 0; i < 84; i += 1) {
+    const x = box.x + 30 + rand() * (box.w - 60);
+    const y = box.y + 48 + rand() * (box.h - 140);
+    const hot = rand();
+    const len = 8 + rand() * 22;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(-Math.PI / 2 + (rand() - 0.5) * 0.75);
+    const streak = ctx.createLinearGradient(0, 0, len, 0);
+    const head = hot > 0.7 ? 'rgba(255, 252, 230, 0.98)' : 'rgba(255, 176, 48, 0.92)';
+    streak.addColorStop(0, 'rgba(255, 72, 0, 0)');
+    streak.addColorStop(1, head);
+    ctx.fillStyle = streak;
+    const girth = hot > 0.78 ? 2.5 : 1.25;
+    ctx.fillRect(0, -girth / 2, len, girth);
     ctx.beginPath();
-    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = hot > 0.7 ? 'rgba(255, 250, 220, 0.98)' : 'rgba(255, 146, 28, 0.9)';
+    ctx.arc(len, 0, 1.15 + hot * 1.55, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+const FLAME_LAYERS = [
+  {
+    len: 1.16,
+    wid: 1.22,
+    blur: 18,
+    shadow: 'rgba(160, 24, 0, 0.85)',
+    stops: [
+      [0, 'rgba(110, 12, 0, 0.15)'],
+      [0.18, 'rgba(150, 24, 0, 0.72)'],
+      [0.5, 'rgba(176, 36, 4, 0.55)'],
+      [0.82, 'rgba(120, 18, 0, 0.18)'],
+      [1, 'rgba(90, 10, 0, 0)']
+    ]
+  },
+  {
+    len: 1,
+    wid: 1,
+    blur: 0,
+    shadow: 'transparent',
+    stops: [
+      [0, 'rgba(190, 42, 0, 0.35)'],
+      [0.14, 'rgba(232, 72, 8, 0.98)'],
+      [0.46, 'rgba(255, 122, 16, 0.98)'],
+      [0.74, 'rgba(255, 154, 28, 0.9)'],
+      [1, 'rgba(255, 186, 64, 0)']
+    ]
+  },
+  {
+    len: 0.62,
+    wid: 0.2,
+    blur: 0,
+    shadow: 'transparent',
+    stops: [
+      [0, 'rgba(255, 186, 48, 0.25)'],
+      [0.28, 'rgba(255, 214, 80, 1)'],
+      [0.62, 'rgba(255, 242, 180, 1)'],
+      [0.88, 'rgba(255, 252, 236, 0.95)'],
+      [1, 'rgba(255, 255, 255, 0)']
+    ]
+  }
+];
+
+function flameShape(rand) {
+  return {
+    tipLean: (rand() - 0.5) * 0.85,
+    leftBulge: 0.55 + rand() * 0.7,
+    rightBulge: 0.28 + rand() * 0.85,
+    neck: 0.4 + rand() * 0.28,
+    neckLeft: 0.04 + rand() * 0.16,
+    neckRight: 0.05 + rand() * 0.2,
+    tipStretch: 0.9 + rand() * 0.16,
+    baseLeft: 0.42 + rand() * 0.28,
+    baseRight: 0.3 + rand() * 0.3,
+    hook: (rand() - 0.5) * 0.7,
+    rightAt: 0.1 + rand() * 0.22
+  };
+}
+
+function traceTongue(ctx, length, width, shape) {
+  const tipX = shape.tipLean * width;
+  const tipY = -length * shape.tipStretch;
+  const waistY = -length * shape.neck;
+  ctx.beginPath();
+  ctx.moveTo(-width * shape.baseLeft, 3);
+  ctx.bezierCurveTo(
+    -width * shape.leftBulge,
+    -length * 0.1,
+    -width * shape.neckLeft,
+    waistY,
+    tipX + shape.hook * width * 0.35,
+    tipY + length * 0.14
+  );
+  ctx.quadraticCurveTo(tipX + shape.hook * width, tipY + length * 0.035, tipX, tipY);
+  ctx.quadraticCurveTo(
+    tipX - shape.hook * width * 0.15 + width * 0.08,
+    tipY + length * 0.16,
+    width * shape.neckRight,
+    waistY * 0.92
+  );
+  ctx.bezierCurveTo(
+    width * shape.rightBulge,
+    -length * shape.rightAt,
+    width * 0.22,
+    -length * 0.05,
+    width * shape.baseRight,
+    1
+  );
+  ctx.closePath();
+}
+
+function drawLayeredFlame(ctx, x, y, rotation, length, width, rand) {
+  if (length < 16 || width < 4) return;
+  const shape = flameShape(rand);
+  FLAME_LAYERS.forEach((layer) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rotation);
+    ctx.globalCompositeOperation = 'source-over';
+    const grad = ctx.createLinearGradient(0, width * 0.2, 0, -length * layer.len);
+    layer.stops.forEach(([stop, color]) => grad.addColorStop(stop, color));
+    ctx.fillStyle = grad;
+    ctx.shadowColor = layer.shadow;
+    ctx.shadowBlur = layer.blur;
+    traceTongue(ctx, length * layer.len, width * layer.wid, shape);
+    ctx.fill();
+    ctx.restore();
+  });
+}
+
+function normAngle(angle) {
+  let value = angle;
+  while (value > Math.PI) value -= Math.PI * 2;
+  while (value < -Math.PI) value += Math.PI * 2;
+  return value;
+}
+
+function mixAngle(from, toward, amount) {
+  return normAngle(from + normAngle(toward - from) * amount);
+}
+
+function drawPortraitFlames(ctx, cx, cy, radius, rand, bounds) {
+  const top = bounds.top;
+  const bottom = bounds.bottom;
+  if (!(bottom > top + 20)) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, top, DESIGN_WIDTH, bottom - top);
+  (bounds.holes || []).forEach((hole) => ctx.rect(hole.x, hole.y, hole.w, hole.h));
+  const holeR = Math.max(8, radius - 3);
+  ctx.moveTo(cx + holeR, cy);
+  ctx.arc(cx, cy, holeR, 0, Math.PI * 2, true);
+  ctx.clip('evenodd');
+
+  for (let i = 0; i < 8; i += 1) {
+    const angle = Math.PI + 0.45 + rand() * (Math.PI - 0.9);
+    const dist = radius + 6 + rand() * 36;
+    const x = cx + Math.cos(angle) * dist;
+    const y = cy + Math.sin(angle) * dist;
+    const bloom = 34 + rand() * 52;
+    const glow = ctx.createRadialGradient(x, y, 0, x, y, bloom);
+    glow.addColorStop(0, 'rgba(255, 110, 16, 0.32)');
+    glow.addColorStop(1, 'rgba(140, 24, 0, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(x, y, bloom, 0, Math.PI * 2);
     ctx.fill();
   }
+
+  const place = (x, y, aim, length, width) => {
+    drawLayeredFlame(ctx, x, y, aim + Math.PI / 2, length, width, rand);
+  };
+
+  let angle = Math.PI + 0.5 + rand() * 0.25;
+  const end = Math.PI * 2 - 0.5;
+  let clusters = 0;
+  while (angle < end && clusters < 5) {
+    clusters += 1;
+    const reach = radius - 2 + rand() * 18;
+    const x = cx + Math.cos(angle) * reach;
+    const y = cy + Math.sin(angle) * reach;
+    const aim = mixAngle(normAngle(angle), -Math.PI / 2, 0.5 + rand() * 0.25) + (rand() - 0.5) * 0.35;
+    const topness = Math.max(0, -Math.sin(angle));
+    const tongues = 2 + Math.floor(rand() * 3);
+    for (let tongue = 0; tongue < tongues; tongue += 1) {
+      const primary = tongue === 0;
+      place(
+        x + (rand() - 0.5) * 20,
+        y + (rand() - 0.5) * 12,
+        aim + (rand() - 0.5) * 0.5,
+        (primary ? 64 : 26) + rand() * (primary ? 80 : 36) + topness * (primary ? 50 : 16),
+        (primary ? 16 : 7) + rand() * (primary ? 14 : 8)
+      );
+    }
+    angle += 0.42 + rand() * 0.58;
+  }
+
+  const sideColumn = (sign) => {
+    const count = 2 + Math.floor(rand() * 2);
+    for (let i = 0; i < count; i += 1) {
+      const y = cy - radius * (0.15 + rand() * 0.7);
+      const x = cx + sign * (radius + 4 + rand() * 16);
+      const aim = -Math.PI / 2 + sign * (0.18 + rand() * 0.4);
+      place(x, y, aim, 50 + rand() * 88, 10 + rand() * 16);
+      if (rand() > 0.4) {
+        place(x + sign * 8, y + 10, aim + sign * 0.2, 24 + rand() * 30, 6 + rand() * 6);
+      }
+    }
+  };
+  sideColumn(-1);
+  sideColumn(1);
+  ctx.restore();
 }
 
-function drawFlameTongue(ctx, x, y, angle, length, width, hot) {
+function cookingBannerBox(ctx, text, cx, y, maxWidth, height, fontSize) {
+  ctx.font = `900 ${fontSize}px ${FONT}`;
+  const label = ellipsis(ctx, text, Math.max(120, maxWidth - 64));
+  const width = Math.min(maxWidth, Math.ceil(ctx.measureText(label).width) + 64);
+  return { label, x: cx - width / 2, y, w: width, h: height };
+}
+
+function drawBannerFlames(ctx, banner, ceiling, floor, rand, holes) {
+  if (!(floor > ceiling + 12)) return;
   ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(angle);
-  const grad = ctx.createLinearGradient(0, 0, 0, -length);
-  grad.addColorStop(0, 'rgba(180, 40, 0, 0)');
-  grad.addColorStop(0.18, hot ? 'rgba(255, 70, 0, 0.95)' : 'rgba(255, 90, 0, 0.8)');
-  grad.addColorStop(0.48, 'rgba(255, 160, 30, 0.92)');
-  grad.addColorStop(0.74, 'rgba(255, 220, 120, 0.88)');
-  grad.addColorStop(1, 'rgba(255, 250, 220, 0.05)');
-  ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.moveTo(-width * 0.46, 0);
-  ctx.quadraticCurveTo(-width * 0.9, -length * 0.42, -width * 0.16, -length * 0.7);
-  ctx.quadraticCurveTo(0, -length * 1.08, width * 0.14, -length * 0.68);
-  ctx.quadraticCurveTo(width * 0.92, -length * 0.38, width * 0.46, 0);
+  ctx.rect(36, ceiling, DESIGN_WIDTH - 72, floor - ceiling);
+  (holes || []).forEach((hole) => ctx.rect(hole.x, hole.y, hole.w, hole.h));
+  ctx.clip('evenodd');
+  const place = (x, y, aim, length, width) => {
+    drawLayeredFlame(ctx, x, y, aim + Math.PI / 2, length, width, rand);
+  };
+  let cursor = banner.x - 20;
+  const end = banner.x + banner.w + 20;
+  let clusters = 0;
+  while (cursor < end && clusters < 7) {
+    clusters += 1;
+    cursor += 36 + rand() * 78;
+    if (cursor >= end) break;
+    const baseY = banner.y + rand() * 8;
+    const aim = -Math.PI / 2 + (rand() - 0.5) * 0.55;
+    const length = 70 + rand() * 80;
+    const width = 14 + rand() * 20;
+    const tongues = 2 + Math.floor(rand() * 2);
+    for (let tongue = 0; tongue < tongues; tongue += 1) {
+      place(
+        cursor + (rand() - 0.5) * 16,
+        baseY + (rand() - 0.5) * 10,
+        aim + (rand() - 0.5) * 0.4,
+        length * (tongue === 0 ? 1 : 0.4 + rand() * 0.3),
+        width * (tongue === 0 ? 1 : 0.35 + rand() * 0.3)
+      );
+    }
+  }
+  const gutter = (sign) => {
+    const count = 2 + Math.floor(rand() * 2);
+    for (let i = 0; i < count; i += 1) {
+      const y = banner.y + rand() * banner.h * 0.7;
+      const x = banner.x + (sign < 0 ? -8 : banner.w + 8) + sign * rand() * 36;
+      place(x, y, -Math.PI / 2 + sign * (0.2 + rand() * 0.35), 78 + rand() * 70, 13 + rand() * 16);
+    }
+  };
+  gutter(-1);
+  gutter(1);
+  ctx.restore();
+}
+
+function drawIcicle(ctx, x, y, length, width, lean, rand) {
+  if (length < 7 || width < 1.6) return;
+  const tipX = x + lean;
+  const tipY = y + length;
+  const left = width * (0.48 + rand() * 0.3);
+  const right = width * (0.32 + rand() * 0.38);
+  const jagY = y + length * (0.18 + rand() * 0.16);
+  const jagIn = left * (0.35 + rand() * 0.55);
+  const jag2 = y + length * (0.48 + rand() * 0.14);
+  ctx.beginPath();
+  ctx.moveTo(x - left, y);
+  ctx.lineTo(x - left * 0.92, y + length * 0.05);
+  ctx.lineTo(x - left - jagIn * 0.15, jagY);
+  ctx.lineTo(x - jagIn * 0.45, jagY + length * 0.04);
+  ctx.lineTo(x - left * 0.22 + lean * 0.2, jag2);
+  ctx.lineTo(tipX, tipY);
+  ctx.lineTo(x + right * 0.2 + lean * 0.35, y + length * 0.7);
+  ctx.lineTo(x + right * 1.08, y + length * (0.28 + rand() * 0.12));
+  ctx.lineTo(x + right * 0.7, y + length * 0.08);
+  ctx.lineTo(x + right, y);
   ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-}
-
-function drawFlameRing(ctx, cx, cy, radius, rand) {
-  const halo = ctx.createRadialGradient(cx, cy, radius * 0.82, cx, cy, radius + 78);
-  halo.addColorStop(0, 'rgba(255, 170, 40, 0)');
-  halo.addColorStop(0.62, 'rgba(255, 90, 0, 0.42)');
-  halo.addColorStop(1, 'rgba(180, 30, 0, 0)');
-  ctx.fillStyle = halo;
-  ctx.beginPath();
-  ctx.arc(cx, cy, radius + 78, 0, Math.PI * 2);
-  ctx.fill();
-  const count = 16;
-  for (let i = 0; i < count; i += 1) {
-    const t = i / (count - 1);
-    const angle = (-Math.PI * 0.92) + t * Math.PI * 1.84 + (rand() - 0.5) * 0.18;
-    const baseX = cx + Math.cos(angle) * (radius - 6);
-    const baseY = cy + Math.sin(angle) * (radius - 6);
-    const length = 52 + rand() * 58 + (Math.sin(angle) > 0 ? 16 : 0);
-    const width = 24 + rand() * 16;
-    drawFlameTongue(ctx, baseX, baseY, angle + Math.PI / 2, length, width, true);
-    drawFlameTongue(ctx, baseX, baseY, angle + Math.PI / 2 + (rand() - 0.5) * 0.2, length * 0.58, width * 0.42, true);
-  }
-}
-
-function drawFlameBanner(ctx, x, y, w, h, rand) {
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x - 30, y - 54, w + 60, h + 70);
-  ctx.clip();
-  const count = 13;
-  for (let i = 0; i < count; i += 1) {
-    const px = x + ((i + 0.5) / count) * w;
-    const length = 42 + rand() * 34;
-    const width = 22 + rand() * 16;
-    drawFlameTongue(ctx, px, y + h * 0.78, -Math.PI / 2 + (rand() - 0.5) * 0.4, length, width, true);
-  }
-  ctx.restore();
-}
-
-function drawIcicle(ctx, x, y, length, width) {
-  const grad = ctx.createLinearGradient(x, y, x, y + length);
-  grad.addColorStop(0, 'rgba(240, 249, 255, 0.98)');
-  grad.addColorStop(0.35, 'rgba(186, 230, 253, 0.9)');
-  grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+  const grad = ctx.createLinearGradient(x - left, y, x + right, y + length * 0.25);
+  grad.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
+  grad.addColorStop(0.2, 'rgba(236, 249, 255, 0.97)');
+  grad.addColorStop(0.48, 'rgba(147, 207, 240, 0.95)');
+  grad.addColorStop(0.74, 'rgba(30, 96, 168, 0.94)');
+  grad.addColorStop(1, 'rgba(8, 42, 86, 0.92)');
   ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.moveTo(x - width / 2, y);
-  ctx.lineTo(x + width / 2, y);
-  ctx.quadraticCurveTo(x + width * 0.08, y + length * 0.72, x, y + length);
-  ctx.quadraticCurveTo(x - width * 0.08, y + length * 0.72, x - width / 2, y);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.75)';
-  ctx.lineWidth = 1.1;
   ctx.beginPath();
-  ctx.moveTo(x - width * 0.12, y + 2);
-  ctx.lineTo(x - width * 0.02, y + length * 0.62);
+  ctx.moveTo(x - left * 0.72, y + 1.5);
+  ctx.lineTo(x - left * 0.18 + lean * 0.3, y + length * 0.48);
+  ctx.lineTo(tipX - Math.sign(lean || 1) * 0.4, tipY - Math.max(2, length * 0.04));
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.lineWidth = Math.max(1, width * 0.09);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x + right * 0.7, y + 1.5);
+  ctx.lineTo(x + right * 0.16 + lean * 0.35, y + length * 0.58);
+  ctx.lineTo(tipX + 0.6, tipY - Math.max(2, length * 0.05));
+  ctx.strokeStyle = 'rgba(6, 32, 68, 0.82)';
+  ctx.lineWidth = Math.max(1.1, width * 0.11);
   ctx.stroke();
 }
 
-function drawRingIcicles(ctx, cx, cy, radius, rand) {
-  const count = 11;
-  for (let i = 0; i < count; i += 1) {
-    const t = i / (count - 1);
-    const angle = Math.PI * 0.08 + t * Math.PI * 0.84;
-    const x = cx + Math.cos(angle) * (radius - 2);
-    const y = cy + Math.sin(angle) * (radius - 2);
-    drawIcicle(ctx, x, y - 6, 36 + rand() * 28, 10 + rand() * 7);
+function drawPortraitIcicles(ctx, cx, cy, radius, rand, clipBottom) {
+  if (!(clipBottom > cy - radius)) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, DESIGN_WIDTH, clipBottom);
+  const crown = cy - radius * 0.68;
+  ctx.rect(cx - radius * 0.84, crown, radius * 1.68, radius * 2.3);
+  ctx.clip('evenodd');
+
+  const hangCluster = (x, y, leanBias, scale) => {
+    const count = 2 + Math.floor(rand() * 3);
+    for (let i = 0; i < count; i += 1) {
+      const dominant = i === 0;
+      const length = ((dominant ? 26 : 9) + rand() * (dominant ? 46 : 22)) * scale;
+      const width = (dominant ? 6.5 : 3) + rand() * (dominant ? 7 : 4.5);
+      drawIcicle(
+        ctx,
+        x + (rand() - 0.5) * 13,
+        y + rand() * 3,
+        length,
+        width,
+        leanBias + (rand() - 0.5) * 12,
+        rand
+      );
+    }
+  };
+
+  let angle = Math.PI + 0.38;
+  const end = Math.PI * 2 - 0.38;
+  while (angle < end) {
+    angle += 0.16 + rand() * 0.42;
+    if (angle >= end) break;
+    if (rand() < 0.16) {
+      angle += 0.18 + rand() * 0.28;
+      if (angle >= end) break;
+    }
+    const x = cx + Math.cos(angle) * (radius - 1);
+    const y = cy + Math.sin(angle) * (radius - 1);
+    hangCluster(x, y, Math.cos(angle) * 12, 0.82 + rand() * 0.35);
   }
+
+  const sideDrips = (sign) => {
+    let y = cy - radius * (0.78 + rand() * 0.08);
+    const limit = cy + radius * 0.38;
+    let guard = 0;
+    while (y < limit && guard < 7) {
+      guard += 1;
+      y += 28 + rand() * 42;
+      if (y >= limit) break;
+      if (rand() < 0.18) {
+        y += 12 + rand() * 16;
+        continue;
+      }
+      hangCluster(cx + sign * (radius - 1), y, sign * (7 + rand() * 9), 1.15 + rand() * 0.45);
+    }
+  };
+  sideDrips(-1);
+  sideDrips(1);
+  ctx.restore();
 }
 
-function drawBannerIcicles(ctx, x, y, w, rand) {
-  const count = 14;
-  for (let i = 0; i < count; i += 1) {
-    const px = x + ((i + 0.35) / count) * w;
-    drawIcicle(ctx, px, y, 12 + rand() * 16, 5 + rand() * 4);
+function drawBannerIcicles(ctx, x, y, width, rand, floor) {
+  const room = floor - y;
+  if (room < 12 || width < 24) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x - 20, y - 1, width + 40, room);
+  ctx.clip();
+  let cursor = x - 6;
+  const end = x + width + 6;
+  while (cursor < end) {
+    cursor += 16 + rand() * 34;
+    if (cursor >= end) break;
+    if (rand() < 0.13) {
+      cursor += 20 + rand() * 34;
+      continue;
+    }
+    const count = 2 + Math.floor(rand() * 3);
+    for (let i = 0; i < count; i += 1) {
+      const dominant = i === 0;
+      const length = Math.min(room - 2, (dominant ? 34 : 10) + rand() * (dominant ? 78 : 28));
+      const icicleWidth = (dominant ? 4.5 : 2.4) + rand() * (dominant ? 6.5 : 3.5);
+      drawIcicle(
+        ctx,
+        cursor + (rand() - 0.5) * 15,
+        y,
+        length,
+        icicleWidth,
+        (rand() - 0.5) * 11,
+        rand
+      );
+    }
   }
+  ctx.restore();
+}
+
+function drawFrostSpeck(ctx, x, y, size, alpha, rand) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rand() * Math.PI);
+  ctx.strokeStyle = `rgba(240, 249, 255, ${alpha})`;
+  ctx.fillStyle = `rgba(186, 230, 253, ${alpha * 0.38})`;
+  ctx.lineWidth = 1.05;
+  const points = 4 + Math.floor(rand() * 3);
+  ctx.beginPath();
+  for (let i = 0; i < points; i += 1) {
+    const ang = (i / points) * Math.PI * 2 - Math.PI / 2;
+    const len = size * (i % 2 === 0 ? 1 : 0.32 + rand() * 0.28);
+    const px = Math.cos(ang) * len;
+    const py = Math.sin(ang) * len * (0.7 + rand() * 0.25);
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawCrystal(ctx, x, y, size, alpha) {
@@ -1269,14 +1635,11 @@ function drawFrostField(ctx, box, rand) {
     ctx.arc(x, y, 0.5 + rand() * 1.8, 0, Math.PI * 2);
     ctx.fill();
   }
-  for (let i = 0; i < 16; i += 1) {
-    drawCrystal(
-      ctx,
-      box.x + 30 + rand() * (box.w - 60),
-      box.y + 30 + rand() * (box.h - 60),
-      5 + rand() * 9,
-      0.25 + rand() * 0.45
-    );
+  for (let i = 0; i < 26; i += 1) {
+    const x = box.x + rand() * box.w;
+    const y = box.y + rand() * box.h;
+    const edge = x < box.x + 96 || x > box.x + box.w - 96 || y < box.y + 96 || y > box.y + box.h - 210;
+    drawFrostSpeck(ctx, x, y, (edge ? 6 : 3) + rand() * (edge ? 9 : 4), 0.22 + rand() * 0.48, rand);
   }
   ctx.strokeStyle = 'rgba(186, 230, 253, 0.16)';
   ctx.lineWidth = 1.4;
@@ -1452,10 +1815,8 @@ function drawPregameSheen(ctx, box) {
 }
 
 function drawCookingBanner(ctx, text, cx, y, maxWidth, height, fontSize) {
-  ctx.font = `900 ${fontSize}px ${FONT}`;
-  const label = ellipsis(ctx, text, Math.max(120, maxWidth - 64));
-  const width = Math.min(maxWidth, Math.ceil(ctx.measureText(label).width) + 64);
-  const x = cx - width / 2;
+  const banner = cookingBannerBox(ctx, text, cx, y, maxWidth, height, fontSize);
+  const { label, x, w: width } = banner;
   roundRectPath(ctx, x, y, width, height, height / 2);
   const fill = ctx.createLinearGradient(x, y, x + width, y);
   fill.addColorStop(0, 'rgba(6, 40, 32, 0.94)');
@@ -1492,10 +1853,11 @@ function drawIcyHeadline(ctx, text, cx, y, maxWidth, height, fontSize) {
   ctx.shadowBlur = 10;
   ctx.lineWidth = 6;
   ctx.strokeStyle = 'rgba(2, 12, 28, 0.72)';
-  ctx.strokeText(label, cx, y + height * 0.42);
-  ctx.fillText(label, cx, y + height * 0.42);
+  const mid = y + height * 0.42;
+  ctx.strokeText(label, cx, mid);
+  ctx.fillText(label, cx, mid);
   ctx.shadowBlur = 0;
-  return { x: cx - width / 2, width };
+  return { x: cx - width / 2, width, dripY: mid + fontSize * 0.46 };
 }
 
 function drawVillainHeadline(ctx, text, cx, y, maxWidth, height, fontSize) {
@@ -1655,7 +2017,7 @@ function paintCard(player, assets) {
     : mode === 'enemy'
       ? { banterH: 104, banterFont: 56 }
       : mode === 'cooking'
-        ? { banterH: 78, banterFont: 30 }
+        ? { banterH: 78, banterFont: 30, gapBanter: 62 }
         : mode === 'pregame'
           ? { banterH: 74, banterFont: 28 }
           : { banterH: 60, banterFont: 28 };
@@ -1677,8 +2039,8 @@ function paintCard(player, assets) {
   drawSlab(ctx, box, palette.frame, spotlight, mode);
   if (mode === 'cooking') {
     drawHoloSheen(ctx, box);
-    drawEmbers(ctx, box, rand);
   } else if (mode === 'cold') {
+    drawIceSheen(ctx, box);
     drawFrostField(ctx, box, rand);
   } else if (mode === 'enemy') {
     drawSmokeField(ctx, box, cx, hero.cy, rand);
@@ -1704,19 +2066,28 @@ function paintCard(player, assets) {
   );
 
   drawHeadshot(ctx, player, assets.headshot, cx, hero.cy, hero.r, ringColor);
-  if (mode === 'cooking') drawFlameRing(ctx, cx, hero.cy, hero.r, rand);
-  if (mode === 'cold') {
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, 0, DESIGN_WIDTH, hero.nameBaselines[0] - 8);
-    ctx.clip();
-    drawRingIcicles(ctx, cx, hero.cy, hero.r, rand);
-    ctx.restore();
-  }
-  if (mode === 'enemy') drawPortraitSpikes(ctx, cx, hero.cy, hero.r + 8);
-
   const nameTop = hero.nameBaselines[0] - hero.metrics.nameFont;
   const textBottom = hero.pillY + hero.metrics.pillH;
+  if (mode === 'cooking') {
+    drawPortraitFlames(ctx, cx, hero.cy, hero.r, rand, {
+      top: box.y + 20,
+      bottom: nameTop - 4,
+      holes: [
+        { x: box.x + 40, y: headerTop - 10, w: 440, h: logoSize + 24 },
+        { x: box.x + box.w - 480, y: headerTop - 10, w: 440, h: logoSize + 24 }
+      ]
+    });
+    drawEmbers(ctx, box, rand, [
+      { circle: true, cx, cy: hero.cy, r: hero.r - 4 },
+      { x: cx - 430, y: nameTop - 8, w: 860, h: textBottom - nameTop + 20 },
+      { x: box.x + 40, y: headerTop - 10, w: 440, h: logoSize + 24 },
+      { x: box.x + box.w - 480, y: headerTop - 10, w: 440, h: logoSize + 24 },
+      { x: tray.x - 8, y: tray.y - 4, w: tray.w + 16, h: tray.h + 12 }
+    ]);
+  }
+  if (mode === 'cold') drawPortraitIcicles(ctx, cx, hero.cy, hero.r, rand, nameTop - 4);
+  if (mode === 'enemy') drawPortraitSpikes(ctx, cx, hero.cy, hero.r + 8);
+
   drawTextScrim(ctx, cx, nameTop - 8, textBottom + 8);
 
   ctx.font = `800 ${hero.metrics.nameFont}px ${FONT}`;
@@ -1768,11 +2139,15 @@ function paintCard(player, assets) {
   if (line.tag && hero.banterY != null) {
     const maxWidth = box.w - 128;
     if (mode === 'cooking') {
-      drawFlameBanner(ctx, cx - maxWidth / 2, hero.banterY - 6, maxWidth, hero.metrics.banterH, rand);
+      const banner = cookingBannerBox(ctx, line.tag, cx, hero.banterY, maxWidth, hero.metrics.banterH, hero.metrics.banterFont);
+      const pillBottom = hero.pillY + hero.metrics.pillH;
+      drawBannerFlames(ctx, banner, hero.cy + hero.r + 6, tray.y - 6, rand, [
+        { x: cx - 410, y: nameTop - 10, w: 820, h: pillBottom - nameTop + 14 }
+      ]);
       drawCookingBanner(ctx, line.tag, cx, hero.banterY, maxWidth, hero.metrics.banterH, hero.metrics.banterFont);
     } else if (mode === 'cold') {
       const placed = drawIcyHeadline(ctx, line.tag, cx, hero.banterY, maxWidth, hero.metrics.banterH, hero.metrics.banterFont);
-      drawBannerIcicles(ctx, placed.x, hero.banterY + hero.metrics.banterH * 0.58, placed.width, rand);
+      drawBannerIcicles(ctx, placed.x, placed.dripY, placed.width, rand, tray.y - 8);
     } else if (mode === 'enemy') {
       drawVillainHeadline(ctx, line.tag, cx, hero.banterY, maxWidth, hero.metrics.banterH, hero.metrics.banterFont);
     } else if (mode === 'pregame') {
@@ -1784,10 +2159,6 @@ function paintCard(player, assets) {
 
   drawTray(ctx, tray);
   drawStakes(ctx, exposure, geo, chips);
-  if (mode === 'cold' && line.tag && hero.banterY != null) {
-    const placedWidth = Math.min(box.w - 160, 760);
-    drawBannerIcicles(ctx, cx - placedWidth / 2, hero.banterY + hero.metrics.banterH * 0.62, placedWidth, rand);
-  }
   drawFooter(ctx, box, palette.glow);
   return canvas;
 }
