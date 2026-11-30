@@ -14,6 +14,8 @@ const EMERALD = '#10B981';
 const CRIMSON = '#F43F5E';
 const AMBER = '#F59E0B';
 const ICE = '#38BDF8';
+const BOOM_DELTA = 8;
+const BOOM_POINTS = 25;
 
 const HEADSHOT_INDEX_KEY = 'rootmap_sleeper_headshot_index_v1';
 
@@ -165,6 +167,19 @@ function scoreView(player) {
     : (!pointsAreProjection && stored != null ? stored : 0);
   const delta = proj != null ? shown - proj : null;
   return { live, bye, final: finalGame, pregame: false, shown, proj, delta, hasActual: true };
+}
+
+/**
+ * A boom card is a started line that is actually ahead of its projection and
+ * either clears it by 8.0+ or puts up 25.0+ points. Thresholds use the same
+ * tenth-rounded figures printed on the card.
+ */
+export function isBoomPerformance(view) {
+  if (!view || view.bye || view.pregame || !view.hasActual) return false;
+  const delta = tenths(view.delta);
+  const points = tenths(view.shown);
+  if (delta == null || delta <= 0) return false;
+  return delta >= BOOM_DELTA || (points != null && points >= BOOM_POINTS);
 }
 
 function playerDisplayName(player) {
@@ -469,46 +484,89 @@ function drawTabular(ctx, text, x, y) {
   return cursor - x;
 }
 
-function drawBanterTag(ctx, text, color, cx, y, maxWidth, height, fontSize) {
+function drawBanterTag(ctx, text, color, cx, y, maxWidth, height, fontSize, options = {}) {
+  const boom = Boolean(options.boom);
+  const tracking = boom ? 1.15 : 0.7;
+  const pad = boom ? 68 : 52;
   ctx.font = `800 ${fontSize}px ${FONT}`;
-  const label = ellipsis(ctx, text, Math.max(80, maxWidth - 56));
-  const width = Math.min(maxWidth, Math.ceil(ctx.measureText(label).width) + 52);
+  let label = String(text || '');
+  let textWidth = 0;
+  withTracking(ctx, tracking, () => {
+    label = ellipsis(ctx, text, Math.max(80, maxWidth - pad));
+    textWidth = ctx.measureText(label).width;
+  });
+  const width = Math.min(maxWidth, Math.ceil(textWidth) + pad);
   const x = cx - width / 2;
+  if (boom) {
+    ctx.save();
+    ctx.shadowColor = 'rgba(45, 255, 196, 0.55)';
+    ctx.shadowBlur = 22;
+    roundRectPath(ctx, x, y, width, height, height / 2);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    ctx.restore();
+  }
   roundRectPath(ctx, x, y, width, height, height / 2);
-  ctx.fillStyle = hexAlpha(color, 0.18);
+  ctx.fillStyle = boom ? 'rgba(3, 14, 12, 0.94)' : hexAlpha(color, 0.18);
   ctx.fill();
   ctx.lineWidth = 3;
-  ctx.strokeStyle = color;
+  ctx.strokeStyle = boom ? '#6DFFD0' : color;
   ctx.stroke();
-  ctx.fillStyle = '#F8FAFC';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  withTracking(ctx, 0.7, () => {
+  withTracking(ctx, tracking, () => {
+    if (!boom) {
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillText(label, cx, y + height / 2 + 1);
+      return;
+    }
+    ctx.save();
+    ctx.shadowColor = 'rgba(120, 255, 214, 0.95)';
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = '#F3FFFB';
     ctx.fillText(label, cx, y + height / 2 + 1);
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#4DFFC4';
+    ctx.fillText(label, cx, y + height / 2 + 1);
+    ctx.restore();
   });
   return y + height;
 }
 
-function drawHeadshot(ctx, player, headshot, cx, cy, radius, color) {
+function drawPortraitRing(ctx, cx, cy, radius, color, boom) {
   ctx.save();
-  ctx.shadowColor = hexAlpha(color, 0.75);
-  ctx.shadowBlur = 26;
+  if (boom) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius + 16, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255, 226, 150, 0.95)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+  ctx.shadowColor = hexAlpha(color, boom ? 0.9 : 0.75);
+  ctx.shadowBlur = boom ? 10 : 26;
   ctx.beginPath();
   ctx.arc(cx, cy, radius + 8, 0, Math.PI * 2);
   ctx.strokeStyle = color;
-  ctx.lineWidth = 8;
+  ctx.lineWidth = boom ? 9 : 8;
   ctx.stroke();
   ctx.shadowBlur = 0;
   ctx.beginPath();
   ctx.arc(cx, cy, radius + 1.5, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(255,255,255,0.78)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.86)';
   ctx.lineWidth = 3;
   ctx.stroke();
   ctx.beginPath();
-  ctx.arc(cx, cy, radius + 8, Math.PI * 1.14, Math.PI * 1.58);
-  ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-  ctx.lineWidth = 3;
+  ctx.arc(cx, cy, boom ? radius + 16 : radius + 8, Math.PI * 1.14, Math.PI * 1.58);
+  ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+  ctx.lineWidth = boom ? 2.5 : 3;
   ctx.stroke();
+  ctx.restore();
+}
+
+function drawHeadshot(ctx, player, headshot, cx, cy, radius, color, options = {}) {
+  ctx.save();
+  drawPortraitRing(ctx, cx, cy, radius, color, Boolean(options.boom));
 
   ctx.beginPath();
   ctx.arc(cx, cy, radius, 0, Math.PI * 2);
@@ -615,7 +673,7 @@ function pillParts(view, cardColor) {
   return [{ text: 'LIVE', color: '#E2E8F0' }];
 }
 
-function drawPartsPill(ctx, parts, cx, y, height, fontSize, borderColor, alignRight) {
+function drawPartsPill(ctx, parts, cx, y, height, fontSize, borderColor, alignRight, options = {}) {
   const gap = Math.max(12, Math.round(fontSize * 0.5));
   ctx.font = `800 ${fontSize}px ${FONT}`;
   const widths = parts.map((part) => ctx.measureText(part.text).width);
@@ -624,7 +682,7 @@ function drawPartsPill(ctx, parts, cx, y, height, fontSize, borderColor, alignRi
   const width = textWidth + padX * 2;
   const x = alignRight ? cx - width : cx - width / 2;
   roundRectPath(ctx, x, y, width, height, height / 2);
-  ctx.fillStyle = hexAlpha(borderColor, 0.14);
+  ctx.fillStyle = options.solid ? 'rgba(4, 12, 10, 0.94)' : hexAlpha(borderColor, 0.14);
   ctx.fill();
   ctx.lineWidth = 3;
   ctx.strokeStyle = borderColor;
@@ -782,29 +840,483 @@ function drawStakes(ctx, exposure, geo, chips) {
   });
 }
 
-function drawTray(ctx, tray) {
+function drawTray(ctx, tray, options = {}) {
   ctx.save();
   roundRectPath(ctx, tray.x, tray.y, tray.w, tray.h, 30);
   const fill = ctx.createLinearGradient(0, tray.y, 0, tray.y + tray.h);
-  fill.addColorStop(0, 'rgba(255,255,255,0.06)');
-  fill.addColorStop(1, 'rgba(255,255,255,0.028)');
+  if (options.solid) {
+    fill.addColorStop(0, 'rgba(6, 12, 16, 0.92)');
+    fill.addColorStop(1, 'rgba(4, 8, 12, 0.96)');
+  } else {
+    fill.addColorStop(0, 'rgba(255,255,255,0.06)');
+    fill.addColorStop(1, 'rgba(255,255,255,0.028)');
+  }
   ctx.fillStyle = fill;
   ctx.fill();
+  if (options.solid) {
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+    ctx.stroke();
+  }
   ctx.restore();
 }
 
-function drawSlab(ctx, box, color, spotlight) {
+function hashSeed(value) {
+  const text = String(value || '');
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function mulberry32(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6D2B79F5) >>> 0;
+    let next = Math.imul(state ^ (state >>> 15), 1 | state);
+    next = (next + Math.imul(next ^ (next >>> 7), 61 | next)) ^ next;
+    return ((next ^ (next >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function paddedRect(rect, pad) {
+  if (!rect) return null;
+  return {
+    x: rect.x - pad,
+    y: rect.y - pad,
+    w: rect.w + pad * 2,
+    h: rect.h + pad * 2
+  };
+}
+
+function pointInHole(px, py, hole) {
+  if (hole.circle) {
+    const dx = px - hole.cx;
+    const dy = py - hole.cy;
+    return dx * dx + dy * dy < hole.r * hole.r;
+  }
+  return px >= hole.x && px <= hole.x + hole.w && py >= hole.y && py <= hole.y + hole.h;
+}
+
+function fitTongue(x, y, angle, length, width, holes) {
+  if (holes.some((hole) => pointInHole(x, y, hole))) return 0;
+  const dx = Math.cos(angle);
+  const dy = Math.sin(angle);
+  const px = -dy;
+  const py = dx;
+  const samples = 7;
+  for (let i = 1; i <= samples; i += 1) {
+    const t = (i / samples) * length;
+    const taper = width * (1 - (i - 1) / samples) * 0.85;
+    for (let side = -1; side <= 1; side += 1) {
+      const sx = x + dx * t + px * taper * side;
+      const sy = y + dy * t + py * taper * side;
+      if (holes.some((hole) => pointInHole(sx, sy, hole))) {
+        return Math.max(0, ((i - 1) / samples) * length);
+      }
+    }
+  }
+  return length;
+}
+
+function drawFlameTongue(ctx, x, y, angle, length, width, rng, heat) {
+  if (length < 14 || width < 3) return;
+  const curl = (rng() * 2 - 1) * 0.42;
+  const hot = Math.max(0, Math.min(1, heat));
+  const steps = 8;
+  const side = Math.cos(angle + Math.PI / 2);
+  const lift = Math.sin(angle + Math.PI / 2);
+  for (let i = 0; i < steps; i += 1) {
+    const t = i / (steps - 1);
+    const wobble = Math.sin(t * Math.PI) * curl * width;
+    const dist = length * Math.pow(t, 0.9);
+    const px = x + Math.cos(angle) * dist + side * wobble;
+    const py = y + Math.sin(angle) * dist + lift * wobble;
+    const radius = width * (1.08 - t * 0.78);
+    if (radius < 1.4) continue;
+    const alpha = 0.16 + (1 - t) * 0.42;
+    const glow = ctx.createRadialGradient(px, py, radius * 0.08, px, py, radius);
+    if (t < 0.34) {
+      glow.addColorStop(0, `rgba(255, ${240 + Math.round(hot * 12)}, ${186 + Math.round(hot * 40)}, ${Math.min(1, alpha + 0.34)})`);
+      glow.addColorStop(0.42, `rgba(255, 176, 42, ${alpha + 0.12})`);
+      glow.addColorStop(1, 'rgba(255, 96, 0, 0)');
+    } else if (t < 0.7) {
+      glow.addColorStop(0, `rgba(255, ${168 - Math.round(t * 30)}, 36, ${alpha + 0.16})`);
+      glow.addColorStop(0.5, `rgba(245, 92, 12, ${alpha})`);
+      glow.addColorStop(1, 'rgba(190, 40, 0, 0)');
+    } else {
+      glow.addColorStop(0, `rgba(255, 120, 16, ${alpha})`);
+      glow.addColorStop(0.55, `rgba(200, 48, 0, ${alpha * 0.65})`);
+      glow.addColorStop(1, 'rgba(140, 20, 0, 0)');
+    }
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(px, py, radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function placeTongue(fx, x, y, angle, maxLen, width, holes, rng, heat) {
+  const room = fitTongue(x, y, angle, maxLen, width, holes);
+  const len = room * (0.74 + rng() * 0.26);
+  drawFlameTongue(fx, x, y, angle, len, width, rng, heat);
+}
+
+function drawPortraitFlames(fx, cx, cy, radius, holes, rng) {
+  fx.save();
+  fx.shadowColor = 'rgba(255, 110, 12, 0.95)';
+  fx.shadowBlur = 28;
+  fx.beginPath();
+  fx.arc(cx, cy, radius + 18, 0, Math.PI * 2);
+  fx.strokeStyle = 'rgba(255, 92, 12, 0.55)';
+  fx.lineWidth = 26;
+  fx.stroke();
+  fx.shadowColor = 'rgba(255, 220, 120, 0.9)';
+  fx.shadowBlur = 14;
+  fx.strokeStyle = 'rgba(255, 196, 60, 0.45)';
+  fx.lineWidth = 8;
+  fx.stroke();
+  fx.restore();
+
+  for (let i = 0; i < 56; i += 1) {
+    const ang = (i / 56) * Math.PI * 2 + (rng() - 0.5) * 0.22;
+    const origin = radius + 5 + rng() * 6;
+    const x = cx + Math.cos(ang) * origin;
+    const y = cy + Math.sin(ang) * origin;
+    const dir = ang + (rng() - 0.5) * 0.28;
+    const peak = Math.abs(Math.sin(ang * 2.4 + 0.8));
+    const maxLen = (rng() > 0.68 ? 62 : 24) + peak * 46 + rng() * 18;
+    const width = 16 + rng() * 12;
+    placeTongue(fx, x, y, dir, maxLen, width, holes, rng, 0.4 + rng() * 0.55);
+  }
+}
+
+function drawBannerFlames(fx, cx, bannerY, bannerH, holes, rng) {
+  const baseY = bannerY + bannerH * 0.58;
+  const span = 700;
+  fx.save();
+  fx.globalCompositeOperation = 'screen';
+  const glow = fx.createRadialGradient(cx, baseY, 20, cx, baseY, 380);
+  glow.addColorStop(0, 'rgba(255, 214, 110, 0.7)');
+  glow.addColorStop(0.28, 'rgba(255, 120, 16, 0.48)');
+  glow.addColorStop(0.62, 'rgba(220, 54, 0, 0.2)');
+  glow.addColorStop(1, 'rgba(160, 24, 0, 0)');
+  fx.fillStyle = glow;
+  fx.beginPath();
+  fx.ellipse(cx, baseY, 420, 150, 0, 0, Math.PI * 2);
+  fx.fill();
+  fx.restore();
+
+  for (let i = 0; i < 34; i += 1) {
+    const t = i / 33;
+    const x = cx - span / 2 + span * t + (rng() - 0.5) * 14;
+    const edge = Math.abs(t - 0.5) * 2;
+    const ang = -Math.PI / 2 + (t - 0.5) * 0.55 + (rng() - 0.5) * 0.22;
+    const y = baseY + (rng() - 0.4) * 12;
+    const maxLen = 88 + edge * 48 + rng() * 26;
+    const width = 18 + rng() * 12;
+    placeTongue(fx, x, y, ang, maxLen, width, holes, rng, 0.62 + rng() * 0.32);
+  }
+
+  for (let i = 0; i < 16; i += 1) {
+    const t = (i + 0.5) / 16;
+    const x = cx - span * 0.42 + span * 0.84 * t;
+    const ang = -Math.PI / 2 + (rng() - 0.5) * 0.18;
+    placeTongue(fx, x, baseY + 6, ang, 48 + rng() * 26, 10 + rng() * 7, holes, rng, 0.95);
+  }
+}
+
+function drawBottomFlames(fx, box, cx, holes, rng) {
+  const y = box.y + box.h - 30;
+  const left = box.x + 58;
+  const right = box.x + box.w - 58;
+  const gap = 168;
+  for (let i = 0; i < 16; i += 1) {
+    const t = rng();
+    const x = left + (right - left) * t;
+    if (Math.abs(x - cx) < gap) continue;
+    const ang = -Math.PI / 2 + (rng() - 0.5) * 0.5;
+    placeTongue(fx, x, y + rng() * 8, ang, 22 + rng() * 30, 10 + rng() * 6, holes, rng, 0.45 + rng() * 0.3);
+  }
+}
+
+function drawEmbers(fx, box, holes, rng) {
+  for (let i = 0; i < 84; i += 1) {
+    const x = box.x + 50 + rng() * (box.w - 100);
+    const y = rng() > 0.32
+      ? box.y + box.h * 0.4 + rng() * box.h * 0.52
+      : box.y + 52 + rng() * (box.h - 104);
+    if (holes.some((hole) => pointInHole(x, y, hole))) continue;
+    const lift = -Math.PI / 2 + (rng() - 0.5) * 1.35;
+    const len = 5 + rng() * 15;
+    const hot = rng();
+    fx.save();
+    fx.translate(x, y);
+    fx.rotate(lift);
+    const streak = fx.createLinearGradient(0, 0, len, 0);
+    streak.addColorStop(0, hot > 0.74 ? 'rgba(255, 250, 224, 0.96)' : 'rgba(255, 176, 48, 0.9)');
+    streak.addColorStop(1, 'rgba(255, 80, 0, 0)');
+    fx.fillStyle = streak;
+    const girth = hot > 0.82 ? 2.4 : 1.35;
+    fx.fillRect(0, -girth / 2, len, girth);
+    fx.beginPath();
+    fx.fillStyle = hot > 0.74 ? 'rgba(255, 252, 232, 0.96)' : 'rgba(255, 146, 28, 0.88)';
+    fx.arc(1, 0, 1.05 + hot * 1.45, 0, Math.PI * 2);
+    fx.fill();
+    fx.restore();
+  }
+}
+
+function drawBoomFire(ctx, spec) {
+  const rng = mulberry32(hashSeed(spec.seed));
+  const sharp = document.createElement('canvas');
+  sharp.width = DESIGN_WIDTH;
+  sharp.height = DESIGN_HEIGHT;
+  const fx = sharp.getContext('2d');
+  fx.lineJoin = 'round';
+  fx.lineCap = 'round';
+  fx.save();
+  roundRectPath(
+    fx,
+    spec.box.x + 42,
+    spec.box.y + 42,
+    spec.box.w - 84,
+    spec.box.h - 84,
+    Math.max(12, spec.box.r - 36)
+  );
+  fx.clip();
+  drawPortraitFlames(fx, spec.cx, spec.cy, spec.radius, spec.holes, rng);
+  if (spec.bannerY != null) {
+    drawBannerFlames(fx, spec.cx, spec.bannerY, spec.bannerH, spec.holes, rng);
+  }
+  drawBottomFlames(fx, spec.box, spec.cx, spec.holes, rng);
+  drawEmbers(fx, spec.box, spec.emberHoles, rng);
+  fx.restore();
+
+  const soft = document.createElement('canvas');
+  soft.width = DESIGN_WIDTH;
+  soft.height = DESIGN_HEIGHT;
+  const softCtx = soft.getContext('2d');
+  const canBlur = 'filter' in softCtx;
+  if (canBlur) {
+    softCtx.filter = 'blur(8px)';
+    softCtx.drawImage(sharp, 0, 0);
+    softCtx.filter = 'none';
+  }
+  const body = document.createElement('canvas');
+  body.width = DESIGN_WIDTH;
+  body.height = DESIGN_HEIGHT;
+  const bodyCtx = body.getContext('2d');
+  if (canBlur) {
+    bodyCtx.filter = 'blur(2.2px)';
+    bodyCtx.drawImage(sharp, 0, 0);
+    bodyCtx.filter = 'none';
+  }
+
+  ctx.save();
+  if (canBlur) {
+    ctx.globalAlpha = 0.58;
+    ctx.drawImage(soft, 0, 0, DESIGN_WIDTH, DESIGN_HEIGHT);
+    ctx.globalAlpha = 1;
+    ctx.drawImage(body, 0, 0, DESIGN_WIDTH, DESIGN_HEIGHT);
+  } else {
+    ctx.drawImage(sharp, 0, 0, DESIGN_WIDTH, DESIGN_HEIGHT);
+  }
+  ctx.restore();
+}
+
+function renderFoilBand(cx, cy, rotation, rx, ry, stops, hairline) {
+  const band = document.createElement('canvas');
+  band.width = DESIGN_WIDTH;
+  band.height = DESIGN_HEIGHT;
+  const fx = band.getContext('2d');
+  fx.save();
+  fx.translate(cx, cy);
+  fx.rotate(rotation);
+  const spectrum = fx.createLinearGradient(-rx, 0, rx, 0);
+  stops.forEach(([offset, color]) => spectrum.addColorStop(offset, color));
+  fx.fillStyle = spectrum;
+  fx.beginPath();
+  fx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+  fx.fill();
+  if (hairline) {
+    fx.save();
+    fx.beginPath();
+    fx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    fx.clip();
+    const stride = Math.max(14, hairline);
+    for (let x = -rx; x <= rx; x += stride) {
+      const bright = Math.abs(x) < rx * 0.08;
+      fx.fillStyle = bright ? 'rgba(255, 252, 240, 0.16)' : 'rgba(255, 255, 255, 0.045)';
+      fx.fillRect(x, -ry, bright ? 2.5 : 1.2, ry * 2);
+    }
+    fx.restore();
+  }
+  fx.globalCompositeOperation = 'destination-in';
+  const fade = fx.createLinearGradient(0, -ry, 0, ry);
+  fade.addColorStop(0, 'rgba(0,0,0,0)');
+  fade.addColorStop(0.16, 'rgba(0,0,0,0.45)');
+  fade.addColorStop(0.38, 'rgba(0,0,0,1)');
+  fade.addColorStop(0.62, 'rgba(0,0,0,1)');
+  fade.addColorStop(0.84, 'rgba(0,0,0,0.4)');
+  fade.addColorStop(1, 'rgba(0,0,0,0)');
+  fx.fillStyle = fade;
+  fx.fillRect(-rx - 4, -ry - 4, rx * 2 + 8, ry * 2 + 8);
+  fx.restore();
+  return band;
+}
+
+function drawHoloFoil(ctx, box) {
+  const { x, y, w, h } = box;
+  const bands = [
+    renderFoilBand(
+      x + w * 0.42,
+      y + h * 0.3,
+      -0.58,
+      w * 0.86,
+      h * 0.2,
+      [
+        [0, 'rgba(124, 58, 237, 0)'],
+        [0.1, 'rgba(124, 58, 237, 0.35)'],
+        [0.24, 'rgba(99, 102, 241, 0.9)'],
+        [0.36, 'rgba(14, 165, 233, 0.95)'],
+        [0.48, 'rgba(45, 212, 191, 0.85)'],
+        [0.6, 'rgba(16, 185, 129, 0.8)'],
+        [0.72, 'rgba(250, 204, 21, 0.92)'],
+        [0.84, 'rgba(249, 115, 22, 0.55)'],
+        [1, 'rgba(232, 121, 249, 0)']
+      ],
+      16
+    ),
+    renderFoilBand(
+      x + w * 0.24,
+      y + h * 0.26,
+      -0.7,
+      w * 0.4,
+      h * 0.13,
+      [
+        [0, 'rgba(168, 85, 247, 0)'],
+        [0.25, 'rgba(139, 92, 246, 0.75)'],
+        [0.5, 'rgba(56, 189, 248, 0.9)'],
+        [0.75, 'rgba(103, 232, 249, 0.45)'],
+        [1, 'rgba(103, 232, 249, 0)']
+      ],
+      20
+    ),
+    renderFoilBand(
+      x + w * 0.74,
+      y + h * 0.28,
+      -0.42,
+      w * 0.38,
+      h * 0.12,
+      [
+        [0, 'rgba(250, 204, 21, 0)'],
+        [0.3, 'rgba(250, 204, 21, 0.7)'],
+        [0.55, 'rgba(52, 211, 153, 0.75)'],
+        [0.78, 'rgba(253, 186, 116, 0.4)'],
+        [1, 'rgba(253, 186, 116, 0)']
+      ],
+      18
+    ),
+    renderFoilBand(
+      x + w * 0.36,
+      y + h * 0.22,
+      -0.64,
+      w * 0.5,
+      h * 0.028,
+      [
+        [0, 'rgba(255, 255, 255, 0)'],
+        [0.38, 'rgba(255, 252, 235, 0.2)'],
+        [0.5, 'rgba(255, 255, 245, 0.95)'],
+        [0.64, 'rgba(254, 240, 138, 0.35)'],
+        [1, 'rgba(255, 255, 255, 0)']
+      ],
+      0
+    )
+  ];
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+  bands.forEach((band) => {
+    ctx.drawImage(band, 0, 0, DESIGN_WIDTH, DESIGN_HEIGHT);
+  });
+  ctx.restore();
+}
+
+function drawTypeVeil(ctx, cx, top, bottom) {
+  const midY = (top + bottom) / 2;
+  const veil = ctx.createRadialGradient(cx, midY, 24, cx, midY, 430);
+  veil.addColorStop(0, 'rgba(2, 10, 8, 0.32)');
+  veil.addColorStop(0.5, 'rgba(2, 10, 8, 0.12)');
+  veil.addColorStop(1, 'rgba(2, 10, 8, 0)');
+  ctx.fillStyle = veil;
+  ctx.fillRect(cx - 520, top - 18, 1040, Math.max(8, bottom - top) + 36);
+}
+
+function measureNameBlock(ctx, lines, cx, baselines, fontSize) {
+  ctx.font = `800 ${fontSize}px ${FONT}`;
+  let maxWidth = 0;
+  lines.forEach((line) => {
+    maxWidth = Math.max(maxWidth, ctx.measureText(line).width);
+  });
+  const top = baselines[0] - fontSize * 0.86;
+  const bottom = baselines[baselines.length - 1] + fontSize * 0.28;
+  return { x: cx - maxWidth / 2, y: top, w: maxWidth, h: Math.max(8, bottom - top) };
+}
+
+function measureMetaBlock(ctx, text, cx, baseline, fontSize) {
+  ctx.font = `700 ${fontSize}px ${FONT}`;
+  const width = ctx.measureText(text).width;
+  const top = baseline - fontSize * 0.84;
+  return { x: cx - width / 2, y: top, w: width, h: fontSize * 1.16 };
+}
+
+function measureScoreBlock(ctx, score, caption, cx, baseline, scoreFont) {
+  ctx.font = `900 ${scoreFont}px ${FONT}`;
+  const numeric = score !== '—';
+  const scoreW = numeric ? tabularWidth(ctx, score) : ctx.measureText(score).width;
+  const captionSize = Math.max(22, Math.round(scoreFont * 0.22));
+  ctx.font = `800 ${captionSize}px ${FONT}`;
+  const captionW = ctx.measureText(caption).width;
+  const gap = 14;
+  const width = scoreW + gap + captionW;
+  const left = Math.round(cx - width / 2);
+  const top = baseline - scoreFont * 0.84;
+  return {
+    x: left,
+    y: top,
+    w: width,
+    h: scoreFont * 1.06,
+    scoreW,
+    captionSize,
+    captionW,
+    gap,
+    left,
+    numeric
+  };
+}
+
+function drawSlab(ctx, box, color, spotlight, options = {}) {
   const { x, y, w, h, r } = box;
   const { cx, cy, radius } = spotlight;
+  const boom = Boolean(options.boom);
   ctx.save();
-  ctx.shadowColor = hexAlpha(color, 0.48);
-  ctx.shadowBlur = 52;
+  ctx.shadowColor = hexAlpha(color, boom ? 0.66 : 0.48);
+  ctx.shadowBlur = boom ? 64 : 52;
   ctx.shadowOffsetY = 14;
   roundRectPath(ctx, x, y, w, h, r);
   const bg = ctx.createLinearGradient(0, y, 0, y + h);
-  bg.addColorStop(0, '#0C1424');
-  bg.addColorStop(0.48, '#080E1A');
-  bg.addColorStop(1, '#05080F');
+  if (boom) {
+    bg.addColorStop(0, '#071A14');
+    bg.addColorStop(0.45, '#061410');
+    bg.addColorStop(1, '#040C0A');
+  } else {
+    bg.addColorStop(0, '#0C1424');
+    bg.addColorStop(0.48, '#080E1A');
+    bg.addColorStop(1, '#05080F');
+  }
   ctx.fillStyle = bg;
   ctx.fill();
   ctx.restore();
@@ -812,42 +1324,61 @@ function drawSlab(ctx, box, color, spotlight) {
   ctx.save();
   roundRectPath(ctx, x, y, w, h, r);
   ctx.clip();
-  const reach = Math.max(w * 0.78, radius * 3.5);
-  const spot = ctx.createRadialGradient(cx, cy, radius * 0.2, cx, cy, reach);
-  spot.addColorStop(0, hexAlpha(color, 0.5));
-  spot.addColorStop(0.32, hexAlpha(color, 0.22));
-  spot.addColorStop(0.68, hexAlpha(color, 0.07));
-  spot.addColorStop(1, hexAlpha(color, 0));
+  const reach = boom ? Math.max(w * 0.96, radius * 4.4) : Math.max(w * 0.78, radius * 3.5);
+  const spot = ctx.createRadialGradient(cx, cy, radius * (boom ? 0.12 : 0.2), cx, cy, reach);
+  if (boom) {
+    spot.addColorStop(0, hexAlpha('#A7F3D0', 0.78));
+    spot.addColorStop(0.16, hexAlpha(color, 0.58));
+    spot.addColorStop(0.38, hexAlpha(color, 0.28));
+    spot.addColorStop(0.66, hexAlpha(color, 0.1));
+    spot.addColorStop(1, hexAlpha(color, 0));
+  } else {
+    spot.addColorStop(0, hexAlpha(color, 0.5));
+    spot.addColorStop(0.32, hexAlpha(color, 0.22));
+    spot.addColorStop(0.68, hexAlpha(color, 0.07));
+    spot.addColorStop(1, hexAlpha(color, 0));
+  }
   ctx.fillStyle = spot;
   ctx.fillRect(x, y, w, h);
+  if (boom) {
+    const wash = ctx.createRadialGradient(cx, cy, radius, cx, cy + h * 0.05, h * 0.7);
+    wash.addColorStop(0, hexAlpha(color, 0.22));
+    wash.addColorStop(1, hexAlpha(color, 0));
+    ctx.fillStyle = wash;
+    ctx.fillRect(x, y, w, h);
+  }
 
   const vig = ctx.createRadialGradient(cx, cy, radius * 1.1, x + w / 2, y + h * 0.48, Math.max(w, h) * 0.72);
   vig.addColorStop(0, 'rgba(0,0,0,0)');
-  vig.addColorStop(1, 'rgba(0,0,0,0.4)');
+  vig.addColorStop(1, boom ? 'rgba(0,0,0,0.42)' : 'rgba(0,0,0,0.4)');
   ctx.fillStyle = vig;
   ctx.fillRect(x, y, w, h);
 
-  const foil = ctx.createLinearGradient(x, y, x + w, y + h * 0.92);
-  foil.addColorStop(0, 'rgba(255,255,255,0.14)');
-  foil.addColorStop(0.14, 'rgba(255,255,255,0.03)');
-  foil.addColorStop(0.3, 'rgba(255,255,255,0.08)');
-  foil.addColorStop(0.46, 'rgba(255,255,255,0)');
-  foil.addColorStop(0.66, 'rgba(255,255,255,0.05)');
-  foil.addColorStop(0.82, 'rgba(255,255,255,0)');
-  foil.addColorStop(1, 'rgba(255,255,255,0.04)');
-  ctx.fillStyle = foil;
-  ctx.fillRect(x, y, w, h);
+  if (boom) drawHoloFoil(ctx, box);
 
-  ctx.save();
-  ctx.translate(x + w * 0.08, y + h * 0.02);
-  ctx.rotate(-0.62);
-  const streak = ctx.createLinearGradient(0, 0, 0, 90);
-  streak.addColorStop(0, 'rgba(255,255,255,0)');
-  streak.addColorStop(0.5, 'rgba(255,255,255,0.07)');
-  streak.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = streak;
-  ctx.fillRect(0, 0, w * 1.35, 90);
-  ctx.restore();
+  if (!boom) {
+    const foil = ctx.createLinearGradient(x, y, x + w, y + h * 0.92);
+    foil.addColorStop(0, 'rgba(255,255,255,0.14)');
+    foil.addColorStop(0.14, 'rgba(255,255,255,0.03)');
+    foil.addColorStop(0.3, 'rgba(255,255,255,0.08)');
+    foil.addColorStop(0.46, 'rgba(255,255,255,0)');
+    foil.addColorStop(0.66, 'rgba(255,255,255,0.05)');
+    foil.addColorStop(0.82, 'rgba(255,255,255,0)');
+    foil.addColorStop(1, 'rgba(255,255,255,0.04)');
+    ctx.fillStyle = foil;
+    ctx.fillRect(x, y, w, h);
+
+    ctx.save();
+    ctx.translate(x + w * 0.08, y + h * 0.02);
+    ctx.rotate(-0.62);
+    const streak = ctx.createLinearGradient(0, 0, 0, 90);
+    streak.addColorStop(0, 'rgba(255,255,255,0)');
+    streak.addColorStop(0.5, 'rgba(255,255,255,0.07)');
+    streak.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = streak;
+    ctx.fillRect(0, 0, w * 1.35, 90);
+    ctx.restore();
+  }
 
   const gloss = ctx.createLinearGradient(x, y, x, y + h * 0.2);
   gloss.addColorStop(0, 'rgba(255,255,255,0.1)');
@@ -871,15 +1402,26 @@ function drawSlab(ctx, box, color, spotlight) {
     ctx.restore();
   };
 
-  strokeInset(1.5, 2, 'rgba(255,255,255,0.4)');
+  strokeInset(1.5, 2, boom ? 'rgba(255, 244, 214, 0.72)' : 'rgba(255,255,255,0.4)');
   const metal = ctx.createLinearGradient(x, y, x + w, y + h);
-  metal.addColorStop(0, 'rgba(255,255,255,0.95)');
-  metal.addColorStop(0.16, shadeColor(color, 36));
-  metal.addColorStop(0.36, color);
-  metal.addColorStop(0.54, shadeColor(color, -78));
-  metal.addColorStop(0.74, color);
-  metal.addColorStop(0.9, shadeColor(color, 18));
-  metal.addColorStop(1, 'rgba(255,255,255,0.6)');
+  if (boom) {
+    metal.addColorStop(0, 'rgba(255, 248, 220, 0.98)');
+    metal.addColorStop(0.12, '#F8E7A2');
+    metal.addColorStop(0.28, '#E8C56B');
+    metal.addColorStop(0.42, shadeColor(color, 36));
+    metal.addColorStop(0.55, '#8C6A2F');
+    metal.addColorStop(0.7, color);
+    metal.addColorStop(0.86, '#F3D78A');
+    metal.addColorStop(1, 'rgba(255, 250, 235, 0.82)');
+  } else {
+    metal.addColorStop(0, 'rgba(255,255,255,0.95)');
+    metal.addColorStop(0.16, shadeColor(color, 36));
+    metal.addColorStop(0.36, color);
+    metal.addColorStop(0.54, shadeColor(color, -78));
+    metal.addColorStop(0.74, color);
+    metal.addColorStop(0.9, shadeColor(color, 18));
+    metal.addColorStop(1, 'rgba(255,255,255,0.6)');
+  }
   strokeInset(12, 14, metal);
   strokeInset(25, 7, 'rgba(0,0,0,0.72)');
   strokeInset(33, 2, 'rgba(255,255,255,0.28)');
@@ -988,8 +1530,8 @@ function layoutHero(ctx, { heroTop, heroLimit, name, nameMaxWidth, hasMeta, hasB
   return { metrics, lines: measured.lines, nameLineH: measured.nameLineH, ...placed };
 }
 
-function drawBackdrop(ctx, color, spotlight) {
-  ctx.fillStyle = '#05070D';
+function drawBackdrop(ctx, color, spotlight, boom = false) {
+  ctx.fillStyle = boom ? '#03110C' : '#05070D';
   ctx.fillRect(0, 0, DESIGN_WIDTH, DESIGN_HEIGHT);
   const glow = ctx.createRadialGradient(
     spotlight.cx,
@@ -999,36 +1541,26 @@ function drawBackdrop(ctx, color, spotlight) {
     spotlight.cy,
     DESIGN_WIDTH * 0.9
   );
-  glow.addColorStop(0, hexAlpha(color, 0.2));
+  glow.addColorStop(0, hexAlpha(color, boom ? 0.36 : 0.2));
   glow.addColorStop(1, hexAlpha(color, 0));
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, DESIGN_WIDTH, DESIGN_HEIGHT);
 }
 
-function drawScoreBlock(ctx, score, caption, cx, baseline, scoreFont, color) {
+function drawScoreBlock(ctx, score, caption, cx, baseline, scoreFont) {
+  const block = measureScoreBlock(ctx, score, caption, cx, baseline, scoreFont);
   ctx.font = `900 ${scoreFont}px ${FONT}`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  const numeric = score !== '—';
-  const scoreW = numeric ? tabularWidth(ctx, score) : ctx.measureText(score).width;
-  const captionSize = Math.max(22, Math.round(scoreFont * 0.22));
-  ctx.font = `800 ${captionSize}px ${FONT}`;
-  const captionW = ctx.measureText(caption).width;
-  const gap = 14;
-  const left = Math.round(cx - (scoreW + gap + captionW) / 2);
-  ctx.font = `900 ${scoreFont}px ${FONT}`;
   ctx.fillStyle = '#F8FAFC';
-  ctx.save();
-  ctx.shadowColor = hexAlpha(color, 0.4);
-  ctx.shadowBlur = 18;
-  if (numeric) drawTabular(ctx, score, left, baseline);
-  else ctx.fillText(score, left, baseline);
-  ctx.restore();
-  ctx.font = `800 ${captionSize}px ${FONT}`;
+  ctx.shadowBlur = 0;
+  if (block.numeric) drawTabular(ctx, score, block.left, baseline);
+  else ctx.fillText(score, block.left, baseline);
+  ctx.font = `800 ${block.captionSize}px ${FONT}`;
   ctx.fillStyle = '#94A3B8';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillText(caption, left + scoreW + gap, baseline - Math.round(scoreFont * 0.56));
+  ctx.fillText(caption, block.left + block.scoreW + block.gap, baseline - Math.round(scoreFont * 0.56));
 }
 
 function paintCard(player, assets) {
@@ -1045,6 +1577,7 @@ function paintCard(player, assets) {
   const line = buildPlayerBragLine(player);
   const exposure = exposureOf(player);
   const view = scoreView(player);
+  const boom = line.key === 'cooking' && isBoomPerformance(view);
   const box = { x: 16, y: 16, w: DESIGN_WIDTH - 32, h: DESIGN_HEIGHT - 32, r: 46 };
   const cx = DESIGN_WIDTH / 2;
   const logoSize = 100;
@@ -1075,10 +1608,59 @@ function paintCard(player, assets) {
   });
 
   const spotlight = { cx, cy: hero.cy, radius: hero.r };
-  drawBackdrop(ctx, line.color, spotlight);
-  drawSlab(ctx, box, line.color, spotlight);
+  const score = view.pregame && view.proj == null ? '—' : formatPoints(view.shown);
+  const caption = view.pregame ? 'PROJ' : 'PTS';
+  drawBackdrop(ctx, line.color, spotlight, boom);
+  drawSlab(ctx, box, line.color, spotlight, { boom });
+
+  if (boom) {
+    const nameRect = measureNameBlock(ctx, hero.lines, cx, hero.nameBaselines, hero.metrics.nameFont);
+    const metaRect = subline
+      ? measureMetaBlock(ctx, subline, cx, hero.metaBaseline, hero.metrics.metaFont)
+      : null;
+    const scoreRect = measureScoreBlock(ctx, score, caption, cx, hero.scoreBaseline, hero.metrics.scoreFont);
+    ctx.font = `800 32px ${FONT}`;
+    const wordWidth = ctx.measureText('RootMap').width;
+    const holes = [
+      {
+        x: box.x + 24,
+        y: box.y + 20,
+        w: box.w - 48,
+        h: headerBottom - box.y
+      },
+      paddedRect(nameRect, 26),
+      paddedRect(metaRect, 16),
+      paddedRect(scoreRect, 30),
+      {
+        x: cx - wordWidth / 2 - 18,
+        y: footerLine + 12,
+        w: wordWidth + 36,
+        h: 48
+      },
+      {
+        x: tray.x - 4,
+        y: tray.y - 6,
+        w: tray.w + 8,
+        h: tray.h + 14
+      }
+    ].filter(Boolean);
+    drawBoomFire(ctx, {
+      box,
+      cx,
+      cy: hero.cy,
+      radius: hero.r,
+      bannerY: hero.banterY,
+      bannerH: hero.metrics.banterH,
+      holes,
+      emberHoles: [...holes, { circle: true, cx, cy: hero.cy, r: hero.r - 2 }],
+      seed: `${player?.name || 'player'}|${score}|${view.delta}`
+    });
+    drawTypeVeil(ctx, cx, nameRect.y, hero.pillY + hero.metrics.pillH * 0.2);
+  }
 
   const logoX = box.x + 52;
+  ctx.shadowBlur = 0;
+  ctx.shadowColor = 'transparent';
   drawMarkTile(ctx, assets.logo, logoX, headerTop, logoSize);
   drawWordmark(ctx, logoX + logoSize + 16, headerTop + logoSize / 2, 36, 'left');
   const statusHeight = 52;
@@ -1090,11 +1672,14 @@ function paintCard(player, assets) {
     statusHeight,
     24,
     line.color,
-    true
+    true,
+    { solid: boom }
   );
 
-  drawHeadshot(ctx, player, assets.headshot, cx, hero.cy, hero.r, line.color);
+  drawHeadshot(ctx, player, assets.headshot, cx, hero.cy, hero.r, line.color, { boom });
 
+  ctx.shadowBlur = 0;
+  ctx.shadowColor = 'transparent';
   ctx.font = `800 ${hero.metrics.nameFont}px ${FONT}`;
   drawCenteredLines(ctx, hero.lines, cx, hero.nameBaselines[0], hero.nameLineH, '#F8FAFC');
   if (subline) {
@@ -1102,9 +1687,7 @@ function paintCard(player, assets) {
     drawCenteredLines(ctx, [subline], cx, hero.metaBaseline, hero.metrics.metaFont + 8, '#94A3B8');
   }
 
-  const score = view.pregame && view.proj == null ? '—' : formatPoints(view.shown);
-  const caption = view.pregame ? 'PROJ' : 'PTS';
-  drawScoreBlock(ctx, score, caption, cx, hero.scoreBaseline, hero.metrics.scoreFont, line.color);
+  drawScoreBlock(ctx, score, caption, cx, hero.scoreBaseline, hero.metrics.scoreFont);
   drawPartsPill(
     ctx,
     pillParts(view, line.color),
@@ -1113,7 +1696,8 @@ function paintCard(player, assets) {
     hero.metrics.pillH,
     hero.metrics.pillFont,
     line.color,
-    false
+    false,
+    { solid: boom }
   );
   if (line.tag && hero.banterY != null) {
     drawBanterTag(
@@ -1124,11 +1708,12 @@ function paintCard(player, assets) {
       hero.banterY,
       box.w - 128,
       hero.metrics.banterH,
-      hero.metrics.banterFont
+      hero.metrics.banterFont,
+      { boom }
     );
   }
 
-  drawTray(ctx, tray);
+  drawTray(ctx, tray, { solid: boom });
   drawStakes(ctx, exposure, geo, chips);
   drawFooter(ctx, box, line.color);
   return canvas;
