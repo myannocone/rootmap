@@ -28,7 +28,17 @@ import {
   sleeperTeamIndexFrom
 } from './utils/playerTeam';
 import { alignYahooMatchupSides, cleanYahooPlayerName, parseYahooMatchupText } from './utils/yahooPaste';
-import { sharePlayerBragCard } from './utils/shareCardGenerator';
+import { buildPlayerBragLine, sharePlayerBragCard } from './utils/shareCardGenerator';
+import {
+  clearStandoutHistory,
+  collectLiveToFinalStandouts,
+  dismissStandoutToast,
+  readPlayerPhases,
+  readStandoutHistory,
+  recordStandout,
+  standoutSnapshot,
+  writePlayerPhases
+} from './utils/standoutHistory';
 import {
   fetchNflState,
   fetchSleeperLiveScores,
@@ -2631,6 +2641,91 @@ function ManageLeaguesPill({ expanded, onClick }) {
   );
 }
 
+function StandoutBanner({ entry, onDismiss, featured = false }) {
+  const [sharing, setSharing] = useState(false);
+  const lockRef = useRef(false);
+  if (!entry) return null;
+  const line = buildPlayerBragLine(entry);
+  const tone = line.key === 'cold' ? 'cold' : line.key === 'enemy' ? 'enemy' : line.key === 'pregame' ? 'pregame' : 'cooking';
+  const frame = tone === 'cold'
+    ? 'from-sky-300 via-cyan-100 to-blue-500'
+    : tone === 'enemy'
+      ? 'from-rose-900 via-red-500 to-red-950'
+      : tone === 'pregame'
+        ? 'from-emerald-300 via-teal-200 to-cyan-400'
+        : 'from-emerald-400 via-amber-200 to-orange-500';
+  const glow = tone === 'cold'
+    ? 'shadow-[0_0_22px_rgba(56,189,248,0.45)]'
+    : tone === 'enemy'
+      ? 'shadow-[0_0_22px_rgba(225,29,72,0.4)]'
+      : 'shadow-[0_0_24px_rgba(251,146,60,0.45)]';
+  const subColor = tone === 'cold'
+    ? 'text-sky-200'
+    : tone === 'enemy'
+      ? 'text-rose-200'
+      : tone === 'pregame'
+        ? 'text-teal-200'
+        : 'text-emerald-300';
+  const points = Number(entry.actualPoints);
+  const pointsText = Number.isFinite(points) ? points.toFixed(1) : '0.0';
+  const delta = Number(entry.delta);
+  const signed = Number.isFinite(delta) ? `${delta > 0 ? '+' : ''}${delta.toFixed(1)}` : '';
+  const detail = line.key === 'pregame'
+    ? `${pointsText} PROJ • ${line.tag}`
+    : `${pointsText} PTS${signed ? ` (${signed})` : ''} • ${line.tag}`;
+  const onTextCard = async (event) => {
+    event.stopPropagation();
+    event.preventDefault();
+    if (lockRef.current) return;
+    lockRef.current = true;
+    setSharing(true);
+    try {
+      await sharePlayerBragCard(entry);
+    } catch {
+      // Cancellation is ignored inside the share helper.
+    } finally {
+      lockRef.current = false;
+      setSharing(false);
+    }
+  };
+  return (
+    <div className={featured ? '' : `px-2.5 pb-2 ${glow}`} role={featured ? 'article' : 'status'} aria-live={featured ? undefined : 'polite'}>
+      <div className={`rounded-2xl bg-gradient-to-r p-[2px] ${frame} ${featured ? glow : ''}`}>
+        <div className="flex items-center gap-2 rounded-[14px] bg-[#07140f] px-2 py-1.5">
+          <PlayerHeadshot name={entry.name} team={entry.nflTeam || entry.team} defense={isTeamDefense(entry)} size={featured ? 40 : 36} />
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[13px] font-black leading-tight text-white">
+              {entry.name} • {line.key === 'pregame' ? 'KICKOFF' : 'FINAL'}
+            </div>
+            <div className={`truncate text-[10px] font-bold leading-tight ${subColor}`}>{detail}</div>
+          </div>
+          <button
+            type="button"
+            onClick={onTextCard}
+            disabled={sharing}
+            className="shrink-0 rounded-full bg-emerald-500 px-2.5 py-1.5 text-[10px] font-black tracking-wide text-white disabled:opacity-60"
+          >
+            {sharing ? '…' : 'TEXT CARD'}
+          </button>
+          {!featured && (
+            <button
+              type="button"
+              aria-label={`Dismiss ${entry.name} standout`}
+              onClick={(event) => {
+                event.stopPropagation();
+                onDismiss?.();
+              }}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-base font-black leading-none text-slate-300"
+            >
+              ×
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ImportEmptyState({ isLight, onImport }) {
   return (
     <div className={`rounded-2xl p-5 border text-center space-y-3 shadow-sm ${
@@ -2705,6 +2800,8 @@ export default function App() {
   const [showNotifDrawer, setShowNotifDrawer] = useState(false);
   const [alertPrefs, setAlertPrefs] = useState(loadAlertPrefs);
   const [liveToast, setLiveToast] = useState(null);
+  const [standouts, setStandouts] = useState(() => readStandoutHistory(getActiveSlate()?.week || FALLBACK_NFL_WEEK));
+  const [standoutToast, setStandoutToast] = useState(null);
   const [notifUnread, setNotifUnread] = useState(0);
   const [notifHistory, setNotifHistory] = useState(() => readBannerHistory());
   const [jumpMenuOpen, setJumpMenuOpen] = useState(false);
@@ -4675,6 +4772,38 @@ export default function App() {
   }), []);
 
   useEffect(() => {
+    if (!alertsAreCurrent) {
+      setStandouts(readStandoutHistory(selectedWeek));
+      setStandoutToast(null);
+      return undefined;
+    }
+    const previous = readPlayerPhases(selectedWeek);
+    const { nextPhases, born } = collectLiveToFinalStandouts(
+      Array.from(playerMasterIndex.values()),
+      previous
+    );
+    writePlayerPhases(selectedWeek, nextPhases);
+    born.forEach((player) => {
+      recordStandout(selectedWeek, standoutSnapshot(player, selectedWeek));
+    });
+    const history = readStandoutHistory(selectedWeek);
+    setStandouts(history);
+    if (born.length) {
+      const newestId = standoutSnapshot(born[born.length - 1], selectedWeek).id;
+      const newest = history.find((entry) => entry.id === newestId) || history[0];
+      if (newest && !newest.dismissed) setStandoutToast(newest);
+      return undefined;
+    }
+    const recent = history.find((entry) => (
+      !entry.dismissed && Date.now() - Number(entry.recordedAt) < 30000
+    ));
+    if (recent) {
+      setStandoutToast((current) => (current && !current.dismissed ? current : recent));
+    }
+    return undefined;
+  }, [playerMasterIndex, alertsAreCurrent, selectedWeek]);
+
+  useEffect(() => {
     if (!alertsAreCurrent) return undefined;
     const delayMs = alertPrefs.spoilerFreeDelay ? 45000 : 0;
     const timer = window.setTimeout(() => {
@@ -5428,6 +5557,16 @@ export default function App() {
           </div>
         )}
       </header>
+      {standoutToast && (
+        <StandoutBanner
+          entry={standoutToast}
+          onDismiss={() => {
+            dismissStandoutToast(selectedWeek, standoutToast.id);
+            setStandoutToast(null);
+            setStandouts(readStandoutHistory(selectedWeek));
+          }}
+        />
+      )}
       </div>
 
       {familyUnlockToast && (
@@ -5610,6 +5749,16 @@ export default function App() {
         )}
         {view === 'game-slate' && leagues.length > 0 && (
           <div className="space-y-3">
+            {standouts.length > 0 && (
+              <section aria-label="Standout History" className="space-y-2">
+                <div className={`px-1 text-[10px] font-black uppercase tracking-wider ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                  Standout History
+                </div>
+                {standouts.map((entry) => (
+                  <StandoutBanner key={entry.id} entry={entry} featured />
+                ))}
+              </section>
+            )}
             <div className={`h-11 rounded-xl border px-2.5 flex items-center justify-between gap-2 shadow-sm ${
               isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
             }`}>
@@ -5943,6 +6092,9 @@ export default function App() {
                   ['rootmap_leagues', 'rootmap_sleeper_username', 'yahoo_access_token'].forEach((key) => {
                     try { localStorage.removeItem(key); } catch { /* storage can be unavailable */ }
                   });
+                  clearStandoutHistory();
+                  setStandouts([]);
+                  setStandoutToast(null);
                   clearEspnSession();
                   setLeagues([]);
                   setEspnNativeSession(null);
