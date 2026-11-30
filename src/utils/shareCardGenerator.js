@@ -13,6 +13,8 @@ const FONT = 'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Sego
 const EMERALD = '#10B981';
 const CRIMSON = '#F43F5E';
 const ICE = '#38BDF8';
+const BOOM_DELTA = 8;
+const BOOM_POINTS = 25;
 
 const HEADSHOT_INDEX_KEY = 'rootmap_sleeper_headshot_index_v1';
 
@@ -177,6 +179,20 @@ function tenths(value) {
   return Math.round(number * 10) / 10;
 }
 
+/**
+ * Boom slab art is a started line that is ahead of its projection and either
+ * clears it by 8.0+ or scores 25.0+. Thresholds use the tenth-rounded figures
+ * printed on the card. Smaller beats keep the cooking share line without the
+ * flame slab.
+ */
+export function isBoomPerformance(view) {
+  if (!view || view.bye || view.pregame || !view.hasActual) return false;
+  const delta = tenths(view.delta);
+  const points = tenths(view.shown);
+  if (delta == null || delta <= 0) return false;
+  return delta >= BOOM_DELTA || (points != null && points >= BOOM_POINTS);
+}
+
 function threatPointsLabel(view) {
   const actual = formatPoints(view.shown);
   const proj = view.proj != null ? formatPoints(view.proj) : null;
@@ -196,15 +212,15 @@ function withBragHeadline(tag, sentence) {
  * Opponent-facing banter for the share card and the share sheet.
  * League counts and conflict labels stay off this copy.
  * The ALL-CAPS slab headline leads the share message.
- * A major threat (2+ leagues rooting against, and none for) is the villain
- * slab even on a bust. A single against who busts stays on the cold slab.
+ * A threat with nobody rooting for them and 2+ leagues against is the villain
+ * slab even on a bust. A pure threat with at least 1 against is the villain
+ * slab when they are not busting, including pre-kickoff. A single against who
+ * busts stays on the cold slab.
  */
 export function buildPlayerBragLine(player) {
   const view = scoreView(player || {});
   const exposure = exposureOf(player || {});
   const name = playerDisplayName(player);
-  const majorThreat = exposure.forCount === 0 && exposure.againstCount >= 2;
-  const pureThreat = exposure.forCount === 0 && (exposure.againstCount > 0 || Boolean(player?.isThreat));
   const projText = view.proj != null ? formatPoints(view.proj) : '—';
   const actualText = formatPoints(view.shown);
   const shownT = tenths(view.shown);
@@ -212,22 +228,24 @@ export function buildPlayerBragLine(player) {
   const started = !view.bye && !view.pregame;
   const ahead = started && shownT != null && projT != null && shownT > projT;
   const behind = started && shownT != null && projT != null && shownT < projT;
-  const villain = majorThreat || (pureThreat && started && !behind);
+  const noFor = exposure.forCount === 0;
+  const against = exposure.againstCount;
+  const villain = !view.bye && noFor && against >= 1 && (against >= 2 || !behind);
 
-  if (!view.bye && view.pregame) {
-    return {
-      key: 'pregame',
-      tag: 'LOCKED IN FOR KICKOFF',
-      color: '#2DD4BF',
-      text: withBragHeadline('LOCKED IN FOR KICKOFF', `${name} locked in for kickoff (${projText} PROJ). · RootMap`)
-    };
-  }
   if (villain) {
     return {
       key: 'enemy',
       tag: 'PUBLIC ENEMY #1',
       color: CRIMSON,
       text: withBragHeadline('PUBLIC ENEMY #1', `Public Enemy #1 on the board — ${name} (${threatPointsLabel(view)}). · RootMap`)
+    };
+  }
+  if (!view.bye && view.pregame) {
+    return {
+      key: 'pregame',
+      tag: 'LOCKED IN FOR KICKOFF',
+      color: '#2DD4BF',
+      text: withBragHeadline('LOCKED IN FOR KICKOFF', `${name} locked in for kickoff (${projText} PROJ). · RootMap`)
     };
   }
   if (ahead) {
@@ -1623,9 +1641,12 @@ function paintCard(player, assets) {
   const chips = planChips(ctx, tags, geo.x, geo.width, geo.chipY).chips;
 
   const subline = playerPosTeamLabel(player) || teamCode(player) || '';
-  const mode = line.key === 'cooking' || line.key === 'cold' || line.key === 'enemy' || line.key === 'pregame'
-    ? line.key
-    : 'neutral';
+  const boom = line.key === 'cooking' && isBoomPerformance(view);
+  const mode = boom
+    ? 'cooking'
+    : line.key === 'cold' || line.key === 'enemy' || line.key === 'pregame'
+      ? line.key
+      : 'neutral';
   const palette = modePalette(mode);
   const rand = mulberry32(hashSeed(`${player?.name}|${mode}|${view.shown}|${view.proj}`));
   const kickoffLabel = formatKickoffLabel(player);
