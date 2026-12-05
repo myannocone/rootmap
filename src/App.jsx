@@ -4,6 +4,7 @@ import RootMapLogo from './components/Logo';
 import ProPaywall from './components/ProPaywall';
 import { fetchLiveNFLSlate, gamePhase } from './services/espnScoreboard';
 import { FALLBACK_NFL_WEEK, getActiveSlate, getSlateByWeek } from './data/nflSchedule';
+import { buildDemoLeagues, isDemoLeague } from './data/demoLeagues';
 import { isEspnMatchupText, parseEspnMatchupText, resolveNflTeam } from './utils/leagueParser';
 import {
   displayPlayerPosition,
@@ -2726,7 +2727,7 @@ function StandoutBanner({ entry, onDismiss, featured = false }) {
   );
 }
 
-function ImportEmptyState({ isLight, onImport }) {
+function ImportEmptyState({ isLight, onImport, onDemo }) {
   return (
     <div className={`rounded-2xl p-5 border text-center space-y-3 shadow-sm ${
       isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
@@ -2745,6 +2746,17 @@ function ImportEmptyState({ isLight, onImport }) {
         }`}
       >
         + Import
+      </button>
+      <button
+        type="button"
+        onClick={onDemo}
+        className={`w-full min-h-11 rounded-xl border text-xs font-black ${
+          isLight
+            ? 'bg-white text-slate-800 border-slate-300'
+            : 'bg-slate-950 text-slate-100 border-slate-600'
+        }`}
+      >
+        Try Live Demo (3 Sample Leagues)
       </button>
     </div>
   );
@@ -2817,6 +2829,8 @@ export default function App() {
     }
   });
   const [leagues, setLeagues] = useState(() => launchLeagueGate().storedLeagues);
+  const [demoMode, setDemoMode] = useState(false);
+  const demoModeRef = useRef(false);
   const [selectedWeek, setSelectedWeek] = useState(() => getActiveSlate()?.week || FALLBACK_NFL_WEEK);
   const [showWeekPicker, setShowWeekPicker] = useState(false);
   const [games, setGames] = useState(() => (getActiveSlate() || getSlateByWeek(FALLBACK_NFL_WEEK))?.games || []);
@@ -2977,10 +2991,12 @@ export default function App() {
         };
       });
       if (!changed) return prev;
-      try {
-        localStorage.setItem(LEAGUES_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // storage is optional
+      if (!demoModeRef.current && !next.some((lg) => isDemoLeague(lg))) {
+        try {
+          localStorage.setItem(LEAGUES_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // storage is optional
+        }
       }
       return next;
     });
@@ -3057,6 +3073,8 @@ export default function App() {
             setSyncStatus('Could not save this setup on this device.');
             return;
           }
+          demoModeRef.current = false;
+          setDemoMode(false);
           setLeagues(next);
           setHiddenLeagueIds(new Set());
           setActiveLeagueDrawer(null);
@@ -3075,7 +3093,7 @@ export default function App() {
       syncYahooLeaguesFromApi().then((imported) => {
         if (!imported?.length) return;
         setLeagues((prev) => {
-          const next = [...prev];
+          const next = prev.filter((lg) => !isDemoLeague(lg));
           imported.forEach((league) => {
             const normalized = normalizeLeague(league, next.length);
             const incomingKey = canonicalLeagueIdentity(normalized);
@@ -3104,15 +3122,88 @@ export default function App() {
     return undefined;
   }, []);
 
+  const leaveDemoForRealLeagues = () => {
+    if (!demoModeRef.current && !(leaguesRef.current || []).some((lg) => isDemoLeague(lg))) return;
+    demoModeRef.current = false;
+    setDemoMode(false);
+  };
+
+  const enterDemoMode = () => {
+    const active = getActiveSlate();
+    const headerWeek = Number(slateMeta.week) || active?.week || FALLBACK_NFL_WEEK;
+    const listedGames = Array.isArray(games) ? games : [];
+    const gamesMatchHeader = listedGames.length >= 8 && listedGames.every((game) => (
+      !game?.week || Number(game.week) === headerWeek
+    ));
+    const localSlate = getSlateByWeek(headerWeek);
+    const slate = gamesMatchHeader
+      ? {
+          week: headerWeek,
+          games: listedGames,
+          label: slateMeta.label || localSlate?.label || `Week ${headerWeek}`,
+          range: slateMeta.range || localSlate?.range || '',
+          byes: slateMeta.byes?.length ? slateMeta.byes : (localSlate?.byes || [])
+        }
+      : (localSlate?.games?.length ? localSlate : active);
+    const week = Number(slate?.week) || headerWeek;
+    const slateGames = slate?.games?.length ? slate.games : (active?.games || []);
+    const built = buildDemoLeagues({ week, games: slateGames })
+      .map((league, index) => normalizeLeague(league, index))
+      .filter(Boolean);
+    if (built.length < 3) return;
+    demoModeRef.current = true;
+    weekPinnedRef.current = true;
+    requestWeekRef.current = week;
+    setSelectedWeek(week);
+    setSlateMeta({
+      week,
+      label: slate?.label || `Week ${week}`,
+      range: slate?.range || '',
+      byes: slate?.byes || []
+    });
+    setGames(slateGames);
+    setHiddenLeagueIds(new Set());
+    setActiveLeagueDrawer(null);
+    setSelectedPlayer(null);
+    setLeaguePendingDelete(null);
+    setShowConnect(false);
+    setShowYahooIngest(false);
+    setShowSleeper(false);
+    setShowEspn(false);
+    setShowManageLeagues(false);
+    setShowProUpgrade(false);
+    setDemoMode(true);
+    setLeagues(built);
+    setView('matchups');
+    setSyncStatus('Demo Mode is on. Three sample leagues are on the board.');
+    tapHaptic();
+  };
+
+  const exitDemoMode = () => {
+    demoModeRef.current = false;
+    weekPinnedRef.current = false;
+    setDemoMode(false);
+    setLeagues(loadStoredLeagues());
+    setHiddenLeagueIds(loadHiddenLeagueIds());
+    setActiveLeagueDrawer(null);
+    setSelectedPlayer(null);
+    setLeaguePendingDelete(null);
+    setShowProUpgrade(false);
+    setView('matchups');
+    setSyncStatus('');
+    tapHaptic();
+  };
+
   const applyImportedYahooLeagues = (importedList, week) => {
     if (!importedList?.length) return false;
+    leaveDemoForRealLeagues();
     const importKeys = new Set();
     const importIds = new Set();
     let pickedForModal = [];
     let nextBoard = [];
     flushSync(() => {
     setLeagues((prev) => {
-      const next = [...prev];
+      const next = prev.filter((lg) => !isDemoLeague(lg));
       importedList.forEach((league) => {
         const normalized = normalizeLeague(league, next.length);
         const incomingKey = canonicalLeagueIdentity(normalized);
@@ -3378,7 +3469,7 @@ export default function App() {
   };
 
   const queueLiveFantasySync = useCallback(() => {
-    if (manualRefreshRef.current) return;
+    if (demoModeRef.current || manualRefreshRef.current) return;
     const started = lineupSyncStartedRef.current;
     const age = started ? Date.now() - started : Infinity;
     // Let an in-flight parser finish. A new nonce would cancel it and the
@@ -3410,7 +3501,7 @@ export default function App() {
     let cancelled = false;
     fetchNflState()
       .then((state) => {
-        if (cancelled || weekPinnedRef.current) return;
+        if (cancelled || weekPinnedRef.current || demoModeRef.current) return;
         const week = Number(state?.week);
         if (!Number.isFinite(week) || week < 1 || week > 18) return;
         if (week === requestWeekRef.current) return;
@@ -3489,6 +3580,16 @@ export default function App() {
         setSyncStatus('Refreshing scores…');
       }
       const current = leaguesRef.current || [];
+      if (demoModeRef.current || (current.length > 0 && current.every((lg) => isDemoLeague(lg)))) {
+        lineupRefreshRef.current = week;
+        finished = true;
+        manualRefreshRef.current = false;
+        leagueRefreshingRef.current = false;
+        lineupSyncStartedRef.current = 0;
+        setLeagueRefreshing(false);
+        if (!quiet) showBriefSyncStatus('Demo scores stay on this device.');
+        return;
+      }
       const updates = new Map();
       let sleeperOk = false;
       let espnOk = false;
@@ -3746,20 +3847,23 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (demoModeRef.current || demoMode) return;
+    if ((leagues || []).some((lg) => isDemoLeague(lg))) return;
     try {
       localStorage.setItem(LEAGUES_STORAGE_KEY, JSON.stringify(leagues));
     } catch {
       // ignore quota / private-mode failures
     }
-  }, [leagues]);
+  }, [leagues, demoMode]);
 
   useEffect(() => {
+    if (demoModeRef.current || demoMode) return;
     try {
       localStorage.setItem(HIDDEN_LEAGUES_KEY, JSON.stringify([...hiddenLeagueIds].map(String)));
     } catch {
       // preference storage is optional
     }
-  }, [hiddenLeagueIds]);
+  }, [hiddenLeagueIds, demoMode]);
 
   useEffect(() => {
     activePickCandidatesRef.current = activePickCandidates;
@@ -3911,7 +4015,13 @@ export default function App() {
       setLeaguePendingDelete(null);
       return;
     }
-    setLeagues((prev) => prev.filter((lg) => !drop.has(lg.id)));
+    const remaining = leagues.filter((lg) => !drop.has(lg.id));
+    if (demoModeRef.current && remaining.length === 0) {
+      setLeaguePendingDelete(null);
+      exitDemoMode();
+      return;
+    }
+    setLeagues(remaining);
     setHiddenLeagueIds((prev) => {
       const next = new Set(prev);
       drop.forEach((id) => next.delete(String(id)));
@@ -4108,7 +4218,7 @@ export default function App() {
     } catch {
       json = '';
     }
-    if (!json) json = JSON.stringify(leagues);
+    if (!json) json = JSON.stringify((leagues || []).filter((lg) => !isDemoLeague(lg)));
     let count = 0;
     try {
       const parsed = JSON.parse(json);
@@ -4226,6 +4336,7 @@ export default function App() {
       setLeagueBackupError(true);
       return;
     }
+    leaveDemoForRealLeagues();
     const setupOverCap = activeLeagueCount(next, new Set()) > maxLeagues;
     setLeagues(next);
     if (setupOverCap) openActiveLeaguePicker(next);
@@ -4354,8 +4465,9 @@ export default function App() {
         week
       });
       const normalized = imported.map((league, index) => normalizeLeague(league, index)).filter(Boolean);
+      leaveDemoForRealLeagues();
       const next = [
-        ...leagues.filter((league) => !normalized.some((item) => item.id === league.id)),
+        ...leagues.filter((league) => !isDemoLeague(league) && !normalized.some((item) => item.id === league.id)),
         ...normalized
       ];
       try {
@@ -4543,8 +4655,9 @@ export default function App() {
         return;
       }
       const normalized = normalizeLeague(imported, leagues.length);
+      leaveDemoForRealLeagues();
       const next = [
-        ...leagues.filter((league) => league.id !== normalized.id),
+        ...leagues.filter((league) => !isDemoLeague(league) && league.id !== normalized.id),
         normalized
       ];
       try {
@@ -4637,7 +4750,11 @@ export default function App() {
       threats: oppStarters
     }, leagues.length);
 
-    const pastedBoard = dedupeImportedLeagues([...leagues, imported]);
+    leaveDemoForRealLeagues();
+    const pastedBoard = dedupeImportedLeagues([
+      ...leagues.filter((league) => !isDemoLeague(league)),
+      imported
+    ]);
     setLeagues(pastedBoard);
     setYahooIngestError('');
     setYahooPaste('');
@@ -5453,6 +5570,21 @@ export default function App() {
             }}
           />
         </div>
+        {demoMode && (
+          <div className="flex justify-center">
+            <button
+              type="button"
+              onClick={exitDemoMode}
+              className={`inline-flex items-center justify-center min-h-9 px-3 rounded-full border text-[11px] font-black tracking-wide touch-manipulation ${
+                isLight
+                  ? 'bg-amber-50 text-amber-950 border-amber-300'
+                  : 'bg-amber-950/80 text-amber-50 border-amber-500'
+              }`}
+            >
+              Demo Mode • Exit
+            </button>
+          </div>
+        )}
         {view === 'matchups' && leagues.length > 0 && (
           <div
             className={`rootmap-filter-tray ${filtersCollapsed ? 'is-collapsed' : ''}`}
@@ -5694,7 +5826,7 @@ export default function App() {
 
         {/* VIEW 1: MATCHUPS */}
         {view === 'matchups' && leagues.length === 0 && (
-          <ImportEmptyState isLight={isLight} onImport={() => selectConnectTab('yahoo')} />
+          <ImportEmptyState isLight={isLight} onImport={() => selectConnectTab('yahoo')} onDemo={enterDemoMode} />
         )}
         {view === 'matchups' && leagues.length > 0 && (
           <div className="space-y-3">
@@ -5745,7 +5877,7 @@ export default function App() {
 
         {/* VIEW 2: GAME SLATE */}
         {view === 'game-slate' && leagues.length === 0 && (
-          <ImportEmptyState isLight={isLight} onImport={() => selectConnectTab('yahoo')} />
+          <ImportEmptyState isLight={isLight} onImport={() => selectConnectTab('yahoo')} onDemo={enterDemoMode} />
         )}
         {view === 'game-slate' && leagues.length > 0 && (
           <div className="space-y-3">
@@ -5986,7 +6118,7 @@ export default function App() {
             </div>
 
             {leagues.length === 0 && (
-              <ImportEmptyState isLight={isLight} onImport={() => selectConnectTab('yahoo')} />
+              <ImportEmptyState isLight={isLight} onImport={() => selectConnectTab('yahoo')} onDemo={enterDemoMode} />
             )}
             {leagues.length > 0 && sortedLeagues.length === 0 && (
               <div className={`rounded-2xl px-3 py-4 text-center text-xs font-semibold border ${
@@ -6096,6 +6228,8 @@ export default function App() {
                   setStandouts([]);
                   setStandoutToast(null);
                   clearEspnSession();
+                  demoModeRef.current = false;
+                  setDemoMode(false);
                   setLeagues([]);
                   setEspnNativeSession(null);
                   setEspnSwid('');
@@ -6560,7 +6694,13 @@ export default function App() {
                 <h3 id="manage-leagues-title" className={`text-base font-black ${isLight ? 'text-slate-900' : 'text-white'}`}>
                   Manage Leagues
                 </h3>
-                {!isPro && Number.isFinite(maxLeagues) && (
+                {demoMode ? (
+                  <div className={`mt-1 inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-wide border ${
+                    isLight ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-amber-950/50 text-amber-200 border-amber-800'
+                  }`}>
+                    Demo · 3 sample leagues
+                  </div>
+                ) : !isPro && Number.isFinite(maxLeagues) && (
                   <div className={`mt-1 inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-wide border ${
                     isLight ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-amber-950/50 text-amber-200 border-amber-800'
                   }`}>
