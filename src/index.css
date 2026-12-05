@@ -380,3 +380,24 @@ svg.rootmap-spin {
   display: block;
   min-height: 100svh;
 }
+
+/*
+ * iOS WKWebView auto-zooms the page when a focused input, textarea, or select
+ * is rendered under 16px, then often stays zoomed after the keyboard closes.
+ * These queries cover the Sleeper, ESPN, and paste-matchup fields too.
+ */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}
+
+@media screen and (max-width: 1024px) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}
