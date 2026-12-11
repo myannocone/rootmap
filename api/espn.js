@@ -1,3 +1,4 @@
+import { discoverFflLeaguesFromFanPayload } from '../lib/espnDiscover.js';
 import { ESPN_LEAGUE_VIEWS, espnUpstreamHeaders } from '../lib/espnUpstream.js';
 
 function decodeOnce(value) {
@@ -32,28 +33,6 @@ function bareSwid(value) {
   return String(value || '').replace(/[{}]/g, '').trim();
 }
 
-function collectFflLeagues(node, inheritedAbbrev, found) {
-  if (!node || typeof node !== 'object') return;
-  if (Array.isArray(node)) {
-    node.forEach((item) => collectFflLeagues(item, inheritedAbbrev, found));
-    return;
-  }
-  const own = String(node.abbrev || node.gameAbbrev || '').toLowerCase();
-  const abbrev = own || inheritedAbbrev;
-  const leagueId = node.groupId ?? node.leagueId;
-  if (abbrev === 'ffl' && /^\d+$/.test(String(leagueId ?? ''))) {
-    const id = String(leagueId);
-    if (!found.has(id)) {
-      found.set(id, {
-        id,
-        name: String(node.groupName || node.leagueName || node.name || '').trim()
-      });
-    }
-  }
-  const next = own === 'ffl' ? 'ffl' : (own ? '' : inheritedAbbrev);
-  Object.values(node).forEach((value) => collectFflLeagues(value, next, found));
-}
-
 async function discoverLeagues(res, swid, espnS2) {
   res.setHeader('Content-Type', 'application/json');
   if (!swid || !espnS2) {
@@ -79,10 +58,8 @@ async function discoverLeagues(res, swid, espnS2) {
       res.end(JSON.stringify({ error: 'ESPN did not return your leagues.', leagues: [] }));
       return;
     }
-    const found = new Map();
-    collectFflLeagues(body, '', found);
     res.statusCode = 200;
-    res.end(JSON.stringify({ leagues: [...found.values()] }));
+    res.end(JSON.stringify({ leagues: discoverFflLeaguesFromFanPayload(body) }));
   } catch (error) {
     const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
     res.statusCode = timedOut ? 504 : 502;

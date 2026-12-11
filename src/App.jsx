@@ -50,7 +50,13 @@ import {
   sleeperScoreSignature,
   syncSleeperLeagues
 } from './utils/sleeperApi';
-import { fetchEspnFanLeagues, fetchEspnLeague, listEspnTeams, mapEspnLeague } from './utils/espnDirectApi';
+import {
+  espnDiscoveredLeagueId,
+  fetchEspnFanLeagues,
+  fetchEspnLeague,
+  listEspnTeams,
+  mapEspnLeague
+} from './utils/espnDirectApi';
 import {
   ESPN_FANTASY_URL,
   ESPN_LOGIN_URL,
@@ -3532,7 +3538,7 @@ export default function App() {
         if (cancelled) return;
         setEspnLeagueChoices(choices);
         if (choices.length === 1) {
-          setEspnLeagueId((current) => String(current || '').trim() || choices[0].id);
+          setEspnLeagueId((current) => String(current || '').trim() || espnDiscoveredLeagueId(choices[0]));
         }
       })
       .catch(() => {});
@@ -4377,7 +4383,7 @@ export default function App() {
           .then((choices) => {
             setEspnLeagueChoices(choices);
             if (choices.length === 1) {
-              setEspnLeagueId((current) => String(current || '').trim() || choices[0].id);
+              setEspnLeagueId((current) => String(current || '').trim() || espnDiscoveredLeagueId(choices[0]));
             }
           })
           .catch(() => {});
@@ -4538,8 +4544,9 @@ export default function App() {
         selectConnectTab('espn');
         const choices = await fetchEspnFanLeagues({ swid, espnS2: espnS2Value }).catch(() => []);
         setEspnLeagueChoices(choices);
-        const known = choices.find((league) => league.id === leagueId);
-        const picked = known?.id || (choices.length === 1 ? choices[0].id : leagueId);
+        const known = choices.find((league) => espnDiscoveredLeagueId(league) === leagueId);
+        const picked = espnDiscoveredLeagueId(known)
+          || (choices.length === 1 ? espnDiscoveredLeagueId(choices[0]) : leagueId);
         if (picked) setEspnLeagueId(picked);
         if (picked && picked !== leagueId) {
           storeEspnSession({ swid, espnS2: espnS2Value, leagueId: picked, teamId: '' });
@@ -7779,7 +7786,7 @@ export default function App() {
                   Your ESPN leagues
                 </label>
                 <select
-                  value={espnLeagueChoices.some((league) => league.id === espnLeagueId.trim()) ? espnLeagueId.trim() : ''}
+                  value={espnLeagueChoices.some((league) => espnDiscoveredLeagueId(league) === espnLeagueId.trim()) ? espnLeagueId.trim() : ''}
                   onChange={(e) => {
                     setEspnLeagueId(e.target.value);
                     setEspnLeague(null);
@@ -7794,11 +7801,14 @@ export default function App() {
                   }`}
                 >
                   <option value="">Choose a league</option>
-                  {espnLeagueChoices.map((league) => (
-                    <option key={league.id} value={league.id}>
-                      {league.name ? `${league.name} (${league.id})` : league.id}
+                  {espnLeagueChoices.map((league) => {
+                    const choiceId = espnDiscoveredLeagueId(league);
+                    return (
+                    <option key={choiceId} value={choiceId}>
+                      {league.name ? `${league.name} (${choiceId})` : choiceId}
                     </option>
-                  ))}
+                    );
+                  })}
                 </select>
               </div>
             )}
