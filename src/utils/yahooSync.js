@@ -393,6 +393,16 @@ export async function syncYahooLeaguesFromApi({ week, forceRefresh = false } = {
     data = {};
   }
   if (response.status === 401) return null;
+  if (data?.code === 'YAHOO_BLOCKED_OR_LOGIN_REQUIRED') {
+    const blocked = new Error(data.error || 'Yahoo blocked the sync. Connect Yahoo again or use Paste Matchup.');
+    blocked.code = data.code;
+    blocked.upstreamStatus = data.upstreamStatus;
+    blocked.finalUrl = data.finalUrl;
+    throw blocked;
+  }
+  if (data?.code === 'YAHOO_TIMEOUT') {
+    throw new Error(data.error || 'Yahoo sync timed out. Try again or use Paste Matchup.');
+  }
   if (!response.ok) {
     throw new Error(data.error || data.details || `Yahoo sync failed (${response.status})`);
   }

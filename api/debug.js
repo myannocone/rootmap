@@ -4,6 +4,8 @@
   requestIsSecure,
   yahooTokenSetCookieHeaders
 } from '../lib/yahooFantasy.js';
+import { probeYahooUrl } from '../lib/yahooUpstream.js';
+import { yahooSyncErrorJson } from '../lib/yahooSyncErrors.js';
 
 function bearerFrom(req) {
   const header = String(req.headers?.authorization || '');
@@ -14,6 +16,14 @@ function bearerFrom(req) {
 function wantsInspectYahoo(req) {
   const value = req.query?.inspectYahoo ?? req.query?.inspect;
   return value === '1' || value === 'true' || value === 'yes';
+}
+
+function yahooProbeUrl(req) {
+  const explicit = req.query?.yahooUrl ?? req.query?.url;
+  if (explicit) return String(explicit).trim();
+  const probe = req.query?.yahooProbe ?? req.query?.probeYahoo;
+  if (probe !== '1' && probe !== 'true' && probe !== 'yes') return '';
+  return 'https://football.fantasysports.yahoo.com/f1';
 }
 
 function weekFrom(req) {
@@ -35,6 +45,31 @@ export default async function handler(req, res) {
     clientPreview: preview,
     redirectUri
   };
+
+  const probeTarget = yahooProbeUrl(req);
+  if (probeTarget) {
+    try {
+      const bearer = bearerFrom(req);
+      let accessToken = bearer;
+      if (!accessToken) {
+        const resolved = await resolveYahooAccessToken(req, { forceRefresh: true });
+        accessToken = resolved.accessToken;
+      }
+      const probe = await probeYahooUrl(probeTarget, {
+        bearer: accessToken,
+        cookie: req.headers?.cookie || ''
+      });
+      return res.status(200).json({
+        ...base,
+        yahooProbe: true,
+        targetUrl: probeTarget,
+        ...probe
+      });
+    } catch (err) {
+      const { status, body } = yahooSyncErrorJson(err);
+      return res.status(status).json({ ...base, yahooProbe: true, ...body });
+    }
+  }
 
   if (!wantsInspectYahoo(req)) {
     return res.status(200).json(base);
@@ -80,11 +115,10 @@ export default async function handler(req, res) {
       ...inspect
     });
   } catch (err) {
-    const status = err?.status && Number.isFinite(Number(err.status)) ? Number(err.status) : 500;
+    const { status, body } = yahooSyncErrorJson(err);
     return res.status(status).json({
       ...base,
-      error: err?.message || 'Yahoo inspect failed',
-      details: err?.message
+      ...body
     });
   }
 }
