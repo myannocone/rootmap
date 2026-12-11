@@ -205,6 +205,10 @@ async function readFetchLeague(response, hadSession) {
   return coerceLeaguePayload(response.status, text, hadSession);
 }
 
+export function espnDiscoveredLeagueId(league) {
+  return String(league?.leagueId || league?.id || '').trim();
+}
+
 export async function fetchEspnFanLeagues({ swid = '', espnS2 = '' } = {}) {
   let session = null;
   try {
@@ -234,10 +238,14 @@ export async function fetchEspnFanLeagues({ swid = '', espnS2 = '' } = {}) {
   }
   const leagues = Array.isArray(body?.leagues) ? body.leagues : [];
   return leagues
-    .map((league) => ({
-      id: String(league?.id || '').trim(),
-      name: String(league?.name || '').trim()
-    }))
+    .map((league) => {
+      const id = espnDiscoveredLeagueId(league);
+      return {
+        id,
+        leagueId: id,
+        name: String(league?.name || '').trim()
+      };
+    })
     .filter((league) => /^\d+$/.test(league.id));
 }
 
