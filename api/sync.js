@@ -5,6 +5,7 @@
   requestIsSecure,
   yahooTokenSetCookieHeaders
 } from '../lib/yahooFantasy.js';
+import { yahooSyncErrorJson } from '../lib/yahooSyncErrors.js';
 
 function bearerFrom(req) {
   const header = String(req.headers?.authorization || '');
@@ -91,10 +92,7 @@ export default async function handler(req, res) {
     });
   } catch (err) {
     console.error('Sync failure:', err);
-    const status = err?.status && Number.isFinite(Number(err.status)) ? Number(err.status) : 500;
-    return res.status(status).json({
-      error: err?.message || 'Internal sync failure',
-      details: err?.message
-    });
+    const { status, body } = yahooSyncErrorJson(err);
+    return res.status(status).json(body);
   }
 }
